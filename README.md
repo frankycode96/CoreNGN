@@ -3,7 +3,7 @@
 # ⚡ CoreNGN
 ### *Zero-Bloat, Local-First Agent Memory & Dual-Core LangGraph Orchestration*
 
-[![CI](https://github.com/frankycode96/CoreNGN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/frankycode96/CoreNGN/actions)
+[![CI](https://github.com/frankycode96/CoreNGN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/frankycode96/CoreNGN)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![SQLite WAL](https://img.shields.io/badge/storage-SQLite%20WAL%20v3-green.svg)](https://www.sqlite.org/wal.html)
 [![Zero VRAM](https://img.shields.io/badge/persistence%20VRAM-0.0%20MB-success.svg)](#zero-vram-guarantee)
@@ -11,7 +11,7 @@
 
 *Stop letting runaway prompts eat your local LLM's KV-cache. CoreNGN gives your local coding agents structured long-term memory, sub-millisecond AST gating, and surgical context retrieval—without allocating a single megabyte of GPU VRAM.*
 
-[Why CoreNGN?](#the-problem-were-solving) • [Architecture](#how-it-works-under-the-hood) • [Quickstart](#get-started-in-60-seconds) • [CLI Commands](#command-line-toolkit) • [OMP Integration](#working-with-omp--local-runtimes)
+[Why CoreNGN?](#the-problem-were-solving) • [Monorepo Layout](#monorepo-layout) • [Architecture](#how-it-works-under-the-hood) • [Quickstart](#get-started-in-60-seconds) • [CLI Commands](#command-line-toolkit) • [Desktop GUI](#desktop-gui--avalonia-client) • [OMP Integration](#working-with-omp--local-runtimes)
 
 ---
 
@@ -27,10 +27,36 @@ If you've ever tried running local agentic workflows with **Ollama**, **llama.cp
 4. **No Code Safety Net:** Local models occasionally try to `eval()`, write destructive bash commands, or forget imports.
 
 **CoreNGN fixes this with a clean, local-first philosophy:**
-- 📦 **A single embedded SQLite WAL database** (`~/.agent_bridge/memory.db`) with BM25 (FTS5) and CPU float32 vectors (`sqlite-vec`).
+- 📦 **A single embedded SQLite WAL database** (`~/.corengn/memory.db`) with BM25 (FTS5) and CPU float32 vectors (`sqlite-vec`).
 - 🎯 **Strict < 800 Token Context Budget:** Your model only receives what it needs right now.
 - 🛡️ **Sub-millisecond System-1 Gatekeeper:** Pre-flight AST syntax validation, anti-placeholder checks, and a 5-layer sandbox run in `< 1.5ms` on CPU before anything is saved or executed.
 - 🌿 **Git-Branch Isolation:** Memories created on `feature/auth` never leak into `main`.
+
+---
+
+## 📁 Monorepo Layout
+
+CoreNGN is a single repository with three consolidated, independently buildable slices:
+
+```text
+CoreNGN/
+├── engine/                  # Python runtime (canonical source of truth)
+│   ├── src/corengn/         #   unified package: cli.py, server/, api/, memory/, orchestrator/…
+│   ├── src/agent_bridge/    #   legacy import path — fully delegated to corengn.*
+│   └── tests/               #   76 pytest suites incl. live E2E daemon harness (Phase E)
+├── ui-desktop/              # .NET 8 Avalonia desktop client (57 xUnit tests)
+│   ├── CoreNGN.UI.Core/     #   ICoreNgnApiClient, SSE reader, ViewModels, tracer canvas
+│   ├── CoreNGN.UI.Desktop/  #   App shell: Time Travel editor, Explain panel, keybindings
+│   ├── packaging/           #   corengn-ui.desktop + run-linux.sh deployment assets
+│   └── artifacts/           #   self-contained single-file publishes (linux-x64 / win-x64)
+├── adapters/omp/            # OMP Exobrain/Hindsight configuration template
+├── examples/                # runnable task & config samples
+└── .env.example             # all daemon/UI/engine environment keys, documented
+```
+
+- **`engine/`** owns the `corengn serve` / `corengn run` / `corengn doctor` runtime: SQLite WAL persistence, FTS5 BM25 + RRF retrieval, mental-model taxonomy, Git branch scoping, and the REST/SSE/WebSocket telemetry daemon.
+- **`ui-desktop/`** is a zero-bloat native desktop console (Avalonia 11) that talks to the daemon over HTTP + WebSocket: live tracer canvas, memory vault, runtime doctor, Time Travel intercept/resume, and an Explain panel with token-budget breakdowns.
+- **`adapters/omp/`** ships `config.sample.yml` — drop-in Hindsight provider configuration for OMP (auto-retain every 3 turns, strict 299-token recall ceiling).
 
 ---
 
@@ -84,11 +110,27 @@ uv pip install -e ".[dev,all]"
 CoreNGN automatically scans your local network for active inference engines:
 
 ```bash
-agentic init --seed-defaults
-agentic doctor
+corengn init --seed-defaults
+corengn doctor
 ```
 
 It probes **Ollama** (`:11434`), **llama.cpp** (`:8080` / `:8020`), and **vLLM/LM Studio** (`:1234`), verifies SQLite WAL triggers, checks your active Git branch, and ensures zero VRAM is being leaked.
+
+> `corengn`, `agentic`, and `agent-bridge` are all valid entry points (same CLI surface).
+
+### 3. Launch the Exobrain Daemon
+
+```bash
+# REST + SSE + WebSocket telemetry daemon on an ephemeral or fixed port
+corengn serve --host 127.0.0.1 --port 8765 \
+  --repo-root /path/to/your/project \
+  --db-path ~/.corengn/memory.db
+
+curl -s http://127.0.0.1:8765/health
+# {"status":"ok","wal_status":"WAL","vram_bytes_used":0,"active_sessions":0,…}
+```
+
+Daemon endpoints: `/health` · `/models` · `/recall` · `/retain` (OMP Hindsight) · `/pipeline/run|intercept|resume` (Time Travel) · streams on `/ws/tracer` (WebSocket), `/telemetry/stream` + `/ws/tracer/sse` (SSE).
 
 ---
 
@@ -98,34 +140,78 @@ CoreNGN comes with a zero-bloat CLI designed for developer ergonomics:
 
 ```bash
 # 🎯 Run an autonomous task with automatic Gatekeeper checks
-agentic run "Write a Python function calculate_sha256_checksum(path: str) -> str reading in chunks"
+corengn run "Write a Python function calculate_sha256_checksum(path: str) -> str reading in chunks"
 
 # 📌 Pin an architectural rule (protected against overwrites)
-agentic memory upsert coding_conventions orm "SQLAlchemy 2.0 async only" --type RULE
+corengn memory upsert coding_conventions orm "SQLAlchemy 2.0 async only" --type RULE
 
 # 💡 Store a temporary hypothesis with a 30-day self-destruct TTL
-agentic memory upsert hypothesis active_port "8020" --type BELIEF --ttl-days 30
+corengn memory upsert hypothesis active_port "8020" --type BELIEF --ttl-days 30
 
 # 🔍 Surgical RLM file inspection (without loading 5,000 lines into the model)
-agentic rlm peek src/agent_bridge/memory/episodic.py --start-line 104 --end-line 129
-agentic rlm search "compute_normalized_rrf"
+corengn rlm peek engine/src/corengn/server/app.py --start-line 104 --end-line 129
+corengn rlm search "compute_normalized_rrf"
 
 # 📊 Explain why specific memories won the < 800 token budget (RRF + BM25 + Cosine)
-agentic explain "calculate_sha256_checksum"
+corengn explain "calculate_sha256_checksum"
 
 # 🧹 Consolidate near-duplicate episodic memories (cosine >= 0.92)
-agentic consolidate --threshold 0.92
+corengn consolidate --threshold 0.92
 
 # 🗑️ Garbage-collect stale memories and expired BELIEF facts
-agentic prune --older-than 30 --min-score 0.50
+corengn prune --older-than 30 --min-score 0.50
 
 # 🖥️ Launch the Zero-Bloat Terminal UI (or get a rich text snapshot)
-agentic tui
-agentic inspect
+corengn tui
+corengn inspect
 
 # ⚡ Run the 100-iteration latency & RAM footprint benchmark
-agentic benchmark --iterations 100 --format both
+corengn benchmark --iterations 100 --format both
 ```
+
+---
+
+## 🖥️ Desktop GUI (Avalonia Client)
+
+The desktop console is a native .NET 8 Avalonia app — no Electron, no webview. It connects to the daemon and renders live telemetry: tracer canvas with macro-FSM node transitions, memory vault with pin/forget curation, runtime doctor, Time Travel intercept/resume controls (AvaloniaEdit draft editor), and an Explain panel showing per-item token-budget math.
+
+### Build & Run from Source
+
+```bash
+cd ui-desktop
+dotnet build CoreNGN.UI.sln -c Release
+CORENGN_DAEMON_URL=http://127.0.0.1:8765 dotnet run --project CoreNGN.UI.Desktop -c Release
+```
+
+### Publish Self-Contained Single-File Binaries
+
+No .NET runtime required on the target machine — each publish is a self-extracting executable:
+
+```bash
+# Linux x64 (self-extracting ELF)
+dotnet publish ui-desktop/CoreNGN.UI.Desktop/CoreNGN.UI.Desktop.csproj \
+  -c Release -r linux-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -o ui-desktop/artifacts/linux-x64
+
+# Windows x64 (PE + Skia/HarfBuzz native libs)
+dotnet publish ui-desktop/CoreNGN.UI.Desktop/CoreNGN.UI.Desktop.csproj \
+  -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true \
+  -o ui-desktop/artifacts/win-x64
+```
+
+### Deploy on Linux (`.desktop` + launcher)
+
+```bash
+# Launch the published binary with a sane daemon URL default
+CORENGN_DAEMON_URL=http://127.0.0.1:8765 ./ui-desktop/packaging/run-linux.sh
+
+# Register as an application entry for your desktop session
+cp ui-desktop/packaging/corengn-ui.desktop ~/.local/share/applications/
+```
+
+`run-linux.sh` exports `CORENGN_DAEMON_URL` (default `http://127.0.0.1:8765`) and execs the single-file binary; Wayland/X11 selection happens automatically inside Avalonia's platform detection, routed per the `.desktop` entry.
 
 ---
 
@@ -133,7 +219,7 @@ agentic benchmark --iterations 100 --format both
 
 CoreNGN rejects heavy Electron apps and bulky multi-container web stacks. It provides an ultra-fast full-screen terminal dashboard built on `textual` / `rich`, alongside a standalone HTML5 export:
 
-### 1. Zero-Bloat Terminal Dashboard (`agentic tui` / `agentic inspect`)
+### 1. Zero-Bloat Terminal Dashboard (`corengn tui` / `corengn inspect`)
 
 <div align="center">
   <img src="assets/tui-screenshot.svg" alt="CoreNGN Terminal UI Screenshot" width="100%" />
@@ -153,9 +239,11 @@ For teams sharing state reports or running on headless CI machines, CoreNGN expo
 
 > Open `assets/dashboard.html` in any browser to inspect telemetry, budget usage, and declarative facts with zero server processes.
 
+---
+
 ## 🤝 Working with OMP & Local Runtimes
 
-CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures like **OMP** (Oh My Pi / Open Multi-Agent Platform):
+CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures like **OMP**:
 
 - **Cloud Planner (e.g. Gemini 4 Argon / Gemini 3.8 Flash):** High-level architectural reasoning, decomposing projects into micro-tasks.
 - **Local Executor (e.g. Qwen 3.8 27B / LLaMA 3.1 8B via llama-swap / Ollama):** Fast, local code writing on your GPU.
@@ -164,6 +252,35 @@ CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures 
   2. Blocks syntax errors, dangerous `eval`/`os.system` calls, and `# TODO` placeholders via the 5-layer sandbox.
   3. Caches validated solutions with RRF ($k=60$) so future sub-tasks build on past work deterministically.
 
+### OMP Adapter Configuration
+
+Copy [`adapters/omp/config.sample.yml`](adapters/omp/config.sample.yml) into your OMP workspace and point the Hindsight provider at the daemon:
+
+```yaml
+memory:
+  provider: hindsight
+  endpoint: http://127.0.0.1:8765   # corengn serve
+  auto_retain: true                 # ingest every N turns via POST /retain
+  retain_frequency_turns: 3
+  token_ceiling: 299                # strict < 300-token recall budget
+  mental_models:                    # OMP taxonomy mapping
+    - user-preferences
+    - project-conventions
+    - project-decisions
+```
+
+Every `POST /retain` carries a System-1 gatekeeper verdict; every `GET /recall` honours the strict `< 300 token` ceiling enforced by the response model.
+
+---
+
+## 🔒 Zero-VRAM Guarantee
+
+CoreNGN is **CPU-only by construction**: embeddings run as float32 CPU vectors, retrieval is FTS5 BM25 + RRF, and no CUDA/ROCm runtime is ever loaded. The invariant is verified at three levels:
+
+1. **Daemon health:** `GET /health` reports `"vram_bytes_used": 0` on every response.
+2. **Host probe:** the E2E harness reads sysfs GPU counters (AMD) or `nvidia-smi` (NVIDIA) and confirms no device memory was allocated to the daemon process.
+3. **Live E2E suite:** `engine/tests/test_phase_e_e2e_integration.py` spawns a real daemon, runs full pipelines + Time Travel intercept/resume against it, and re-checks the invariant end-to-end.
+
 ---
 
 ## 🧪 Testing & Verification
@@ -171,12 +288,14 @@ CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures 
 CoreNGN ships with an exhaustive, zero-mock test suite:
 
 ```bash
-pytest -v
+# Python engine — 76 tests (unit + live E2E daemon harness)
+.venv/bin/python -m pytest
+
+# .NET desktop client — 57 xUnit tests
+dotnet test ui-desktop/CoreNGN.UI.sln -c Release
 ```
 
-```text
-======================== 28 passed in 1.56s ========================
-```
+The Phase E E2E harness (`engine/tests/test_phase_e_e2e_integration.py`) spawns the *real* `corengn serve` daemon on an ephemeral port with an isolated SQLite WAL database and verifies: OMP retain/recall under the 300-token ceiling, live `/ws/tracer` WebSocket + `/telemetry/stream` SSE frames for every macro-FSM node transition, Time Travel intercept → resume (human-in-the-loop), the Zero-VRAM invariant, graceful SIGTERM shutdown, and `PRAGMA integrity_check` on the WAL database.
 
 Every single component—from cross-platform `sqlite-vec` loading (macOS ARM64, Linux x86_64), AST sandboxing, RRF ranking math, Git branch isolation, to 4-node LangGraph FSM convergence—is deterministically verified on every commit.
 

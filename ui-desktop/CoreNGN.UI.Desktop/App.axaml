@@ -1,0 +1,32 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:CoreNGN.UI.Desktop.Converters"
+             x:Class="CoreNGN.UI.Desktop.App"
+             RequestedThemeVariant="Dark">
+
+  <Application.Resources>
+    <!-- Dark theme tokens -->
+    <SolidColorBrush x:Key="TokenBg" Color="#FF14141C" />
+    <SolidColorBrush x:Key="TokenSurface" Color="#FF1E1E2A" />
+    <SolidColorBrush x:Key="TokenBorder" Color="#FF32324A" />
+    <SolidColorBrush x:Key="TokenAccent" Color="#FF4F8EF7" />
+    <SolidColorBrush x:Key="TokenTextPrimary" Color="#FFE6E6F0" />
+    <SolidColorBrush x:Key="TokenTextSecondary" Color="#FF9A9AB0" />
+
+    <!-- Tracer DAG node lifecycle colors -->
+    <SolidColorBrush x:Key="NodeIdle" Color="#FF5C5C70" />
+    <SolidColorBrush x:Key="NodeRunning" Color="#FF39C6D6" />
+    <SolidColorBrush x:Key="NodePausedIntercepted" Color="#FFF2B34E" />
+    <SolidColorBrush x:Key="NodeCompleted" Color="#FF4FC08D" />
+    <SolidColorBrush x:Key="NodeFailed" Color="#FFE5484D" />
+
+    <!-- Value converters (XAMLIL-safe replacements for WPF DataTriggers) -->
+    <conv:NodeStateToBrushConverter x:Key="NodeStateBrush" />
+    <conv:BoolToBrushConverter x:Key="HealthBrush" />
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+  </Application.Styles>
+</Application>

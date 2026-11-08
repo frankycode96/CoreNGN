@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:CoreNGN.UI.Desktop.Converters"
+             x:Class="CoreNGN.UI.Desktop.Views.MemoryVaultView">
+
+  <UserControl.Resources>
+    <!-- Explain meter widths (BM25 vs vector cosine share of the combined signal). -->
+    <conv:ExplainMeterConverter x:Key="Meter" />
+  </UserControl.Resources>
+
+  <DockPanel Margin="12">
+    <!-- Toolbar: category filter + curation commands + explain query -->
+    <Border DockPanel.Dock="Top" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+      <StackPanel Spacing="8">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="Category:" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+          <!-- Category filter (empty = all) -->
+          <TextBox Width="200" Watermark="filter by category (empty = all)" Text="{Binding CategoryFilter}" />
+          <Button Content="Load" Command="{Binding LoadCommand}" MinWidth="80" />
+          <Button Content="Pin / Unpin" Command="{Binding PinCommand}" MinWidth="100" />
+          <Button Content="Forget" Command="{Binding ForgetCommand}" MinWidth="90" />
+          <Button Content="Prune" Command="{Binding PruneCommand}" MinWidth="80" />
+        </StackPanel>
+
+        <!-- Explain Breakdown query row (Phase D) -->
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="Explain:" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+          <TextBox Width="320" Watermark="query to explain (GET /memory/explain)" Text="{Binding ExplainQuery}" />
+          <Button Content="Run Explain" Command="{Binding RunExplainCommand}" MinWidth="110" />
+          <!-- Live token-budget readout from the last report -->
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="budget:" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+            <TextBlock Text="{Binding ExplainReport.TotalTokensUsed}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+            <TextBlock Text="/" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+            <TextBlock Text="{Binding ExplainReport.MaxTokenBudget}" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" VerticalAlignment="Center" />
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- Status line -->
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" Margin="4,8" Foreground="{StaticResource TokenTextSecondary}" />
+
+    <!-- Facts + episodes grids + Explain Breakdown side panel (Phase D) -->
+    <Grid ColumnDefinitions="*,*,360">
+      <Border Grid.Column="0" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Margin="0,0,8,0">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Declarative facts" FontWeight="SemiBold" Padding="8,6" />
+          <DataGrid ItemsSource="{Binding Facts}" SelectedItem="{Binding SelectedFact}" AutoGenerateColumns="False" IsReadOnly="True">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Key" Binding="{Binding Key}" Width="*" />
+              <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="140" />
+              <DataGridCheckBoxColumn Header="Pinned" Binding="{Binding Pinned}" Width="80" />
+              <DataGridTextColumn Header="Accesses" Binding="{Binding AccessCount}" Width="90" />
+              <DataGridTextColumn Header="Branch" Binding="{Binding GitBranch}" Width="120" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </Border>
+
+      <Border Grid.Column="1" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Margin="0,0,8,0">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Episodic artifacts" FontWeight="SemiBold" Padding="8,6" />
+          <DataGrid ItemsSource="{Binding Episodes}" SelectedItem="{Binding SelectedEpisode}" AutoGenerateColumns="False" IsReadOnly="True">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Task" Binding="{Binding Task}" Width="*" />
+              <DataGridTextColumn Header="Quality" Binding="{Binding QualityScore, StringFormat='0.00'}" Width="80" />
+              <DataGridCheckBoxColumn Header="Pinned" Binding="{Binding Pinned}" Width="80" />
+              <DataGridTextColumn Header="Hybrid" Binding="{Binding HybridScore, StringFormat='0.000'}" Width="80" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </Border>
+
+      <!-- Explain Breakdown side panel: per-candidate score decomposition (Phase D) -->
+      <Border Grid.Column="2" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Explain breakdown" FontWeight="SemiBold" Padding="8,6" />
+          <!-- Query + branch context of the last report -->
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="8,0,8,6">
+            <TextBlock Text="{Binding ExplainReport.Query}" FontSize="12" Foreground="{StaticResource TokenAccent}" MaxWidth="200" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ExplainReport.ActiveGitBranch}" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Per-candidate rows: BM25 vs cosine meters, RRF, recency decay, token cost -->
+          <ScrollViewer Padding="8">
+            <ItemsControl ItemsSource="{Binding ExplainReport.Candidates}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="#FF14141C" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                    <StackPanel Spacing="3">
+                      <!-- Rank / identifier / tier -->
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Rank, StringFormat='#{0}'}" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Identifier}" FontSize="12" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Border Background="#FF32324A" CornerRadius="3" Padding="4,1">
+                          <TextBlock Text="{Binding Tier}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" />
+                        </Border>
+                        <!-- Inclusion badge: emerald when inside the token budget, rose otherwise. -->
+                        <StackPanel Orientation="Horizontal" Spacing="3" Margin="8,0,0,0">
+                          <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding IncludedInBudget, Converter={StaticResource HealthBrush}}" />
+                          <TextBlock Text="{Binding EstimatedTokenCost, StringFormat='{}{0} tok'}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </StackPanel>
+
+                      <!-- BM25 lexical meter -->
+                      <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock Grid.Column="0" Text="BM25   " FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" Foreground="{StaticResource TokenAccent}" VerticalAlignment="Center" />
+                        <Border Grid.Column="1" Height="8" Background="#FF32324A" CornerRadius="3">
+                          <Border Width="{Binding Converter={StaticResource Meter}, ConverterParameter=bm25}" HorizontalAlignment="Left" Background="{StaticResource TokenAccent}" CornerRadius="3" />
+                        </Border>
+                      </Grid>
+
+                      <!-- Vector cosine meter -->
+                      <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock Grid.Column="0" Text="cosine " FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" Foreground="#FF39C6D6" VerticalAlignment="Center" />
+                        <Border Grid.Column="1" Height="8" Background="#FF32324A" CornerRadius="3">
+                          <Border Width="{Binding Converter={StaticResource Meter}, ConverterParameter=vector}" HorizontalAlignment="Left" Background="#FF39C6D6" CornerRadius="3" />
+                        </Border>
+                      </Grid>
+
+                      <!-- RRF contribution + recency decay multiplier -->
+                      <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="{Binding RrfScore, StringFormat='RRF {0:0.000}'}" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" Foreground="{StaticResource TokenTextSecondary}" />
+                        <TextBlock Text="{Binding RecencyDecay, StringFormat='decay ×{0:0.00}'}" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" Foreground="{StaticResource TokenTextSecondary}" />
+                      </StackPanel>
+
+                      <!-- Final hybrid score + justification -->
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding FinalHybridScore, StringFormat='final {0:0.000}'}" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" FontWeight="SemiBold" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding Justification}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>

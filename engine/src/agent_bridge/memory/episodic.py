@@ -253,13 +253,18 @@ class EpisodicMemoryStore:
         bm25_weight: float | None = None,
         vector_weight: float | None = None,
         git_branch: str | None = None,
+        repo_identifier: str | None = None,
         all_branches: bool = False,
         rrf_k: int = DEFAULT_RRF_K,
     ) -> list[EpisodicArtifact]:
-        """Hybrid retrieval fusing SQLite FTS5 BM25, CPU vector cosine similarity, and RRF (k=60)."""
+        """Hybrid retrieval fusing SQLite FTS5 BM25, CPU vector cosine similarity, and RRF (k=60).
+
+        ``repo_identifier`` scopes the search to an explicit repository (e.g. a
+        Hindsight client's repo id); when omitted the engine's Git context is used.
+        """
         w_bm25 = self.engine.config.budget.bm25_weight if bm25_weight is None else bm25_weight
         w_vec = self.engine.config.budget.vector_weight if vector_weight is None else vector_weight
-        target_repo = self.engine.git_context.repo_identifier
+        target_repo = (repo_identifier or self.engine.git_context.repo_identifier).strip()
         active_branch = (git_branch or self.engine.git_context.git_branch).strip()
 
         if all_branches:

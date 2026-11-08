@@ -1,0 +1,125 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ed="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+             x:Class="CoreNGN.UI.Desktop.Views.TracerCanvasView">
+
+  <DockPanel Margin="12">
+    <!-- Time-travel inspection drawer (Phase D): visible only while a thread is intercepted. -->
+    <Border DockPanel.Dock="Top" IsVisible="{Binding IsIntercepted}" Background="{StaticResource TokenSurface}" BorderBrush="#FFF2B34E" BorderThickness="2" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+      <DockPanel>
+        <!-- Drawer header: intercept banner + gatekeeper verdict summary -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="2,0,2,8">
+          <TextBlock Text="⏸ TIME-TRAVEL INTERCEPT" FontWeight="Bold" Foreground="#FFF2B34E" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ActiveThreadId}" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" FontSize="12" />
+          <Border Background="#FF2A2A3A" CornerRadius="4" Padding="6,2">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="⚖ score:" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+              <TextBlock Text="{Binding GatekeeperScore, StringFormat='0.00'}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="noul:" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+              <TextBlock Text="{Binding GatekeeperNoul, StringFormat='0.00'}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding GatekeeperCompliance}" FontWeight="SemiBold" FontSize="12" Foreground="#FF4FC08D" VerticalAlignment="Center" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- Editor (left) + inspection details / operator actions (right) -->
+        <Grid ColumnDefinitions="*,360">
+          <!-- Candidate draft editor: monospace, line numbers, C# syntax highlighting. Ctrl+Enter = quick approve & resume. -->
+          <Border Grid.Column="0" Background="#FF14141C" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Top" Text="Candidate draft (editable)" Padding="8,6" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+              <!-- Draft text is synchronized two-way in code-behind (AvaloniaEdit.TextEditor has no bindable Text property). -->
+              <ed:TextEditor x:Name="DraftEditor"
+                              Margin="8"
+                              ShowLineNumbers="True"
+                              WordWrap="False"
+                              IsReadOnly="False"
+                              FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
+                              FontSize="13">
+                <ed:TextEditor.KeyBindings>
+                  <!-- Ctrl+Enter inside the drawer: quick Approve & Resume. -->
+                  <KeyBinding Gesture="Ctrl+Enter" Command="{Binding ApproveAndResumeCommand}" />
+                </ed:TextEditor.KeyBindings>
+              </ed:TextEditor>
+            </DockPanel>
+          </Border>
+
+          <!-- Inspection details + operator feedback + action controls -->
+          <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="8">
+            <TextBlock Text="Gatekeeper evaluation" FontWeight="SemiBold" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+            <!-- AST validation report (collapsible detail) -->
+            <Border Background="#FF14141C" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
+              <ScrollViewer MaxHeight="90" Padding="8">
+                <TextBlock Text="{Binding AstValidationReport, StringFormat='AST: {0}'}" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12" TextWrapping="Wrap" />
+              </ScrollViewer>
+            </Border>
+
+            <TextBlock Text="Operator feedback (Force Retry notes)" FontWeight="SemiBold" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
+            <TextBox x:Name="FeedbackBox" Text="{Binding OperatorFeedback, Mode=TwoWay}" Watermark="notes for the SubWorker…" Height="64" AcceptsReturn="True" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12" />
+
+            <!-- Action controls: Approve (emerald) / Force Retry (amber) / Abort (rose). -->
+            <StackPanel Spacing="6">
+              <Button x:Name="ApproveButton" Content="✔  Approve &amp; Consolidate" Command="{Binding ApproveAndResumeCommand}" Height="38" FontFamily="Inter,Segoe UI,sans-serif" FontWeight="SemiBold" Background="#FF4FC08D" Foreground="#FF102A1C" />
+              <Button x:Name="RetryButton" Content="↻  Force Retry" Command="{Binding ForceRetryCommand}" Height="38" FontFamily="Inter,Segoe UI,sans-serif" Background="#FFF2B34E" Foreground="#FF2A1F05" />
+              <Button x:Name="AbortButton" Content="✖  Abort Run" Command="{Binding AbortPipelineCommand}" Height="38" FontFamily="Inter,Segoe UI,sans-serif" Background="#FFE5484D" Foreground="#FF2A0E10" />
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </DockPanel>
+    </Border>
+
+    <!-- Event log below the canvas -->
+    <Border DockPanel.Dock="Bottom" Height="200" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Event log (newest last)" Margin="8,6" Foreground="{StaticResource TokenTextSecondary}" />
+        <ListBox ItemsSource="{Binding EventLog}" Padding="4" />
+      </DockPanel>
+    </Border>
+
+    <!-- 4-node DAG canvas: Context_Loader → SubWorker_Node → System1_Gatekeeper → Episodic_Consolidator -->
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,32,0,16" Spacing="28">
+
+      <!-- Node 1: Context_Loader -->
+      <Border x:Name="NodeContextLoader" Width="170" Height="96" CornerRadius="10" Background="{StaticResource TokenSurface}" BorderThickness="2">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+          <Ellipse Width="18" Height="18" HorizontalAlignment="Center" Fill="{Binding Nodes[0].State, Converter={StaticResource NodeStateBrush}}" />
+          <TextBlock Text="Context_Loader" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Nodes[0].State, StringFormat='[{0}]'}" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <TextBlock Text="→" FontSize="28" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+
+      <!-- Node 2: SubWorker_Node -->
+      <Border x:Name="NodeSubWorker" Width="170" Height="96" CornerRadius="10" Background="{StaticResource TokenSurface}" BorderThickness="2">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+          <Ellipse Width="18" Height="18" HorizontalAlignment="Center" Fill="{Binding Nodes[1].State, Converter={StaticResource NodeStateBrush}}" />
+          <TextBlock Text="SubWorker_Node" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Nodes[1].State, StringFormat='[{0}]'}" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <TextBlock Text="→" FontSize="28" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+
+      <!-- Node 3: System1_Gatekeeper (amber highlight while intercepted) -->
+      <Border x:Name="NodeGatekeeper" Width="170" Height="96" CornerRadius="10" Background="{StaticResource TokenSurface}" BorderThickness="2">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+          <Ellipse Width="18" Height="18" HorizontalAlignment="Center" Fill="{Binding Nodes[2].State, Converter={StaticResource NodeStateBrush}}" />
+          <TextBlock Text="System1_Gatekeeper" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Nodes[2].State, StringFormat='[{0}]'}" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <TextBlock Text="→" FontSize="28" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+
+      <!-- Node 4: Episodic_Consolidator -->
+      <Border x:Name="NodeConsolidator" Width="170" Height="96" CornerRadius="10" Background="{StaticResource TokenSurface}" BorderThickness="2">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
+          <Ellipse Width="18" Height="18" HorizontalAlignment="Center" Fill="{Binding Nodes[3].State, Converter={StaticResource NodeStateBrush}}" />
+          <TextBlock Text="Episodic_Consolidator" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding Nodes[3].State, StringFormat='[{0}]'}" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </DockPanel>
+</UserControl>

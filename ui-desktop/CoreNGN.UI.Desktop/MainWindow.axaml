@@ -1,0 +1,68 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:CoreNGN.UI.Desktop.Views"
+        x:Class="CoreNGN.UI.Desktop.MainWindow"
+        Title="CoreNGN Exobrain Console"
+        Width="1280" Height="800"
+        Background="{StaticResource TokenBg}"
+        Foreground="{StaticResource TokenTextPrimary}">
+
+  <!-- Global workspace keybindings (Phase D): Ctrl+1..4 navigate tabs, Ctrl+P pins/unpins the selected memory, Delete forgets it. -->
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+Oem1" Command="{Binding NavigateToCommand}" CommandParameter="0" />
+    <KeyBinding Gesture="Ctrl+D1" Command="{Binding NavigateToCommand}" CommandParameter="0" />
+    <KeyBinding Gesture="Ctrl+Oem2" Command="{Binding NavigateToCommand}" CommandParameter="1" />
+    <KeyBinding Gesture="Ctrl+D2" Command="{Binding NavigateToCommand}" CommandParameter="1" />
+    <KeyBinding Gesture="Ctrl+Oem3" Command="{Binding NavigateToCommand}" CommandParameter="2" />
+    <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateToCommand}" CommandParameter="2" />
+    <KeyBinding Gesture="Ctrl+Oem4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
+    <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
+    <!-- Pin / unpin the selected memory (Memory Vault tab). -->
+    <KeyBinding Gesture="Ctrl+P" Command="{Binding MemoryVault.PinCommand}" />
+    <!-- Forget the selected memory (confirmation handled by the viewmodel status flow). -->
+    <KeyBinding Gesture="Delete" Command="{Binding MemoryVault.ForgetCommand}" />
+    <KeyBinding Gesture="Ctrl+Delete" Command="{Binding MemoryVault.ForgetCommand}" />
+  </Window.KeyBindings>
+
+  <DockPanel>
+    <!-- Top status bar: daemon indicator, active branch, zero-VRAM badge -->
+    <Border DockPanel.Dock="Top" Padding="12,8" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="0,0,0,1">
+      <DockPanel>
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Spacing="6">
+          <!-- Zero-VRAM invariant badge (HealthResponse.VramBytesUsed) -->
+          <Border Background="#FF14321F" CornerRadius="4" Padding="8,2">
+            <TextBlock Text="{Binding VramBadge}" Foreground="#FF7BE0A8" VerticalAlignment="Center" />
+          </Border>
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <!-- Daemon connection status indicator -->
+          <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{Binding IsDaemonHealthy, Converter={StaticResource HealthBrush}}" />
+          <TextBlock Text="{Binding DaemonStatusText}" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+
+          <Border Width="1" Background="{StaticResource TokenBorder}" Margin="8,0" VerticalAlignment="Center" />
+
+          <!-- Active Git branch -->
+          <TextBlock Text="branch: " Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ActiveBranch}" VerticalAlignment="Center" FontWeight="SemiBold" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Left navigation rail + main content area -->
+    <TabControl SelectedIndex="{Binding SelectedTabIndex}" Padding="8">
+      <TabItem Header="Tracer">
+        <views:TracerCanvasView DataContext="{Binding Tracer}" />
+      </TabItem>
+      <TabItem Header="Memory Vault">
+        <views:MemoryVaultView DataContext="{Binding MemoryVault}" />
+      </TabItem>
+      <TabItem Header="Runtime Doctor">
+        <views:RuntimeDoctorView DataContext="{Binding Doctor}" />
+      </TabItem>
+      <TabItem Header="Recall">
+        <views:RecallView DataContext="{Binding Recall}" />
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

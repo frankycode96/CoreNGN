@@ -28,3 +28,19 @@ ENV/
 *.db-shm
 *.db-wal
 .DS_Store
+
+# .NET / C#
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+artifacts/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+_ReSharper*/
+
+# Environment
+.env

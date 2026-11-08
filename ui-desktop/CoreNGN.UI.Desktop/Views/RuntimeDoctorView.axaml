@@ -1,0 +1,103 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CoreNGN.UI.Desktop.Views.RuntimeDoctorView">
+
+  <Grid ColumnDefinitions="*,*" Margin="12">
+    <!-- Left column: health card + LLM endpoint -->
+    <StackPanel Grid.Column="0" Spacing="8" Margin="0,0,8,0">
+      <!-- Health metrics card (GET /health) -->
+      <Border Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="12">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Daemon health" FontWeight="SemiBold" FontSize="15" />
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="Status:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DaemonStatus}" FontWeight="SemiBold" Margin="8,0,0,4" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Version:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Version}" Margin="8,0,0,4" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="Uptime (s):" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding UptimeSeconds, StringFormat='0.##'}" Margin="8,0,0,4" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="FSM machines:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding FsmMachinesLoaded}" Margin="8,0,0,4" />
+
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Active sessions:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ActiveSessions}" Margin="8,0,0,4" />
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="WAL status:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding WalStatus}" Margin="8,0,0,0" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Local LLM endpoint status (GET {llmBaseUrl}/models, 3s timeout) -->
+      <Border Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="12">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Local LLM endpoint" FontWeight="SemiBold" FontSize="15" />
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Grid.Column="0" Text="Status:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Column="1" Text="{Binding LlmStatus}" Margin="8,0,0,4" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Grid.Column="0" Text="Models:" Foreground="{StaticResource TokenTextSecondary}" />
+            <TextBlock Grid.Column="1" Text="{Binding LlmModelCount}" Margin="8,0,0,4" />
+          </Grid>
+          <Button Content="Ping /models (3s timeout)" Command="{Binding PingLlmCommand}" HorizontalAlignment="Left" MinWidth="200" />
+        </StackPanel>
+      </Border>
+
+      <!-- Context budget bar (< 300 token ceiling) -->
+      <Border Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="12">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Context budget (&lt;300 tokens)" FontWeight="SemiBold" FontSize="15" />
+          <ProgressBar Value="{Binding ContextTokensUsed}" Maximum="299" Height="14" Margin="0,4" />
+          <TextBlock Text="{Binding ContextTokensUsed, StringFormat='{}{0} / 299 tokens'}" Foreground="{StaticResource TokenTextSecondary}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <!-- Right column: telemetry gauges (/telemetry/stream SSE) -->
+    <Border Grid.Column="1" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="12">
+      <StackPanel Spacing="8">
+        <TextBlock Text="Live telemetry (SSE)" FontWeight="SemiBold" FontSize="15" />
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Text="CPU:" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <ProgressBar Value="{Binding CpuPercent}" Maximum="100" Width="240" Height="14" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding CpuPercent, StringFormat='{}{0:0.#}%'}" VerticalAlignment="Center" MinWidth="56" />
+          </StackPanel>
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Width="120" Text="Memory:" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding MemoryBytes, StringFormat='{}{0} B'}" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Width="120" Text="FSM transitions/s:" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding FsmTransitionsPerSec, StringFormat='{}{0:0.##}'}" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Width="120" Text="Recall P50 (ms):" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding RecallLatencyMsP50, StringFormat='{}{0:0.##}'}" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Width="120" Text="Recall P99 (ms):" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding RecallLatencyMsP99, StringFormat='{}{0:0.##}'}" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Grid.Column="0" Width="120" Text="Error rate:" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <ProgressBar Value="{Binding ErrorRate}" Maximum="1" Width="240" Height="14" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ErrorRate, StringFormat='{}{0:P2}'}" VerticalAlignment="Center" MinWidth="56" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

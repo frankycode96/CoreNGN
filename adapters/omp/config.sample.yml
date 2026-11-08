@@ -1,0 +1,11 @@
+# OMP Exobrain / Hindsight Configuration Template
+memory:
+  provider: hindsight
+  endpoint: http://127.0.0.1:8765
+  auto_retain: true
+  retain_frequency_turns: 3
+  token_ceiling: 299
+  mental_models:
+    - user-preferences
+    - project-conventions
+    - project-decisions

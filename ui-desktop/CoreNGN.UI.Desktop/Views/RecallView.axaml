@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CoreNGN.UI.Desktop.Views.RecallView">
+
+  <DockPanel Margin="12">
+    <!-- Toolbar: query box, branch selector, search button -->
+    <Border DockPanel.Dock="Top" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <!-- Query box -->
+        <TextBox Width="320" Watermark="recall query…" Text="{Binding Query}" />
+        <!-- Branch selector (GET /memory/branches) -->
+        <TextBlock Text="Branch:" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
+        <ComboBox Width="180" ItemsSource="{Binding BranchOptions}" SelectedItem="{Binding SelectedBranch}">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Content="Refresh branches" Command="{Binding LoadBranchesCommand}" MinWidth="120" />
+        <!-- Search button -->
+        <Button Content="Recall" Command="{Binding RecallCommand}" MinWidth="90" />
+      </StackPanel>
+    </Border>
+
+    <!-- Status line + token budget bar -->
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,8">
+      <TextBlock DockPanel.Dock="Left" Text="{Binding StatusMessage}" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <!-- &lt;300 token ceiling indicator -->
+        <Border Background="#FFF2B34E" CornerRadius="4" Padding="6,1" IsVisible="{Binding IsAtCeiling}">
+          <TextBlock Text="AT CEILING" FontSize="11" Foreground="#FF2A1F05" />
+        </Border>
+
+        <!-- Token counter -->
+        <TextBlock VerticalAlignment="Center">
+          <TextBlock.Text>
+            <MultiBinding StringFormat="{}{0} / {1} tokens">
+              <Binding Path="EstimatedTokens" />
+              <Binding Path="MaxTokenCeiling" />
+            </MultiBinding>
+          </TextBlock.Text>
+        </TextBlock>
+
+        <!-- Token budget bar -->
+        <ProgressBar Value="{Binding EstimatedTokens}" Maximum="{Binding MaxTokenCeiling}" Width="200" Height="14" VerticalAlignment="Center" />
+      </StackPanel>
+    </DockPanel>
+
+    <!-- Recalled items grid + context payload preview -->
+    <Border Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Recalled items (hybrid: RRF + BM25 + vector + recency)" FontWeight="SemiBold" Padding="8,6" />
+
+        <!-- Context payload preview -->
+        <Border DockPanel.Dock="Bottom" Height="140" Background="#FF171722" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1,0,0,0">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Synthesized context payload (prompt injection)" FontSize="12" Foreground="{StaticResource TokenTextSecondary}" Padding="8,4" />
+            <TextBox IsReadOnly="True" Watermark="(empty until first recall)" Text="{Binding ContextPayload}" FontFamily="monospace" Padding="8" />
+          </DockPanel>
+        </Border>
+
+        <!-- Items grid -->
+        <DataGrid ItemsSource="{Binding Items}" AutoGenerateColumns="False" IsReadOnly="True">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Key / Task" Binding="{Binding KeyOrTask}" Width="*" />
+            <DataGridTextColumn Header="Tier" Binding="{Binding Tier}" Width="90" />
+            <DataGridTextColumn Header="Mental model" Binding="{Binding MentalModel}" Width="150" />
+            <DataGridTextColumn Header="Score" Binding="{Binding Score, StringFormat='0.000'}" Width="80" />
+            <DataGridCheckBoxColumn Header="Pinned" Binding="{Binding Pinned}" Width="70" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </Border>
+  </DockPanel>
+</UserControl>

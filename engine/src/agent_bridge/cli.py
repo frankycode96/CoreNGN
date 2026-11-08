@@ -195,6 +195,16 @@ def _build_parser() -> argparse.ArgumentParser:
     bench_p = subparsers.add_parser("benchmark", help="Run on-device latency, throughput, and RSS footprint benchmark")
     bench_p.add_argument("--iterations", type=int, default=100, help="Synthetic persistence iterations (default: 100)")
     bench_p.add_argument("--format", choices=["markdown", "json", "both"], default="both")
+    # 10. `agentic serve` (Phase A Hindsight daemon)
+    serve_p = subparsers.add_parser("serve", help="Run the CoreNGN Exobrain REST/SSE/WS telemetry daemon")
+    serve_p.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    serve_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
+    serve_p.add_argument(
+        "--repo-root",
+        type=str,
+        default=".",
+        help="Workspace root for Repo Truth + Git branch scoping (default: cwd)",
+    )
 
     return parser
 
@@ -215,6 +225,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Entrypoint for the `agentic` CLI."""
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        # Delegate to the CoreNGN Exobrain daemon (own context, no agent_bridge stores).
+        import uvicorn
+
+        from corengn.api.server import create_app
+
+        db_path = Path(args.db_path).expanduser() if args.db_path is not None else None
+        app = create_app(db_path=db_path, repo_root=args.repo_root)
+        print(f"CoreNGN Exobrain daemon starting on http://{args.host}:{args.port}")
+        print("Endpoints: /health  /models  /recall  /retain")
+        print("Streams:   /ws/tracer (WS)  /ws/tracer/sse + /telemetry/stream (SSE)")
+        uvicorn.run(app, host=args.host, port=args.port)
+        return 0
 
     config = BridgeConfig.from_env()
     if args.db_path is not None:

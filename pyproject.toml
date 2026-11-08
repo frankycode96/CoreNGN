@@ -3,9 +3,9 @@ requires = ["hatchling>=1.21.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hybrid-agent-bridge"
-version = "0.2.0"
-description = "Zero-Container Local-First 4-Tier Memory & System-1/System-2 Hierarchical LangGraph Orchestration Framework"
+name = "corengn"
+version = "0.3.0"
+description = "CoreNGN meta-package — zero-VRAM local-first 4-tier memory & System-1/System-2 hierarchical LangGraph orchestration (canonical engine lives in ./engine)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -47,6 +47,8 @@ dependencies = [
     "httpx>=0.27.0,<1.0.0",
     "numpy>=1.26.0,<3.0.0",
     "rich>=13.7.0,<15.0.0",
+    "fastapi>=0.110.0,<1.0.0",
+    "uvicorn>=0.29.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -78,13 +80,14 @@ dev = [
 ]
 
 [project.scripts]
-agentic = "agent_bridge.cli:main"
+corengn = "corengn.cli:main"
+agentic = "corengn.cli:main"
 agent-bridge = "agent_bridge.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agent_bridge"]
+packages = ["engine/src/corengn", "engine/src/agent_bridge"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["engine/tests"]
 asyncio_mode = "auto"
-pythonpath = ["src"]
+pythonpath = ["engine/src"]

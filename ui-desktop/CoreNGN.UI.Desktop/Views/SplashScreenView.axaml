@@ -1,0 +1,74 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CoreNGN.UI.Desktop.Views.SplashScreenView"
+             Background="#0B0D13">
+
+  <Grid RowDefinitions="*,Auto,*" ColumnDefinitions="*,Auto,*" Margin="32">
+    <Border Grid.Row="1" Grid.Column="1"
+            Background="#121620"
+            BorderBrush="#1F2636"
+            BorderThickness="1"
+            CornerRadius="14"
+            Padding="40,36"
+            MinWidth="480"
+            BoxShadow="0 16 36 0 #33000000">
+
+      <StackPanel Spacing="20" HorizontalAlignment="Center">
+        <!-- Logo / Brand Title -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
+          <Border Background="#1A2836" CornerRadius="8" Width="40" Height="40">
+            <TextBlock Text="⚡" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#58A6FF"/>
+          </Border>
+          <TextBlock Text="CoreNGN"
+                     FontFamily="Inter"
+                     FontSize="28"
+                     FontWeight="Bold"
+                     VerticalAlignment="Center"
+                     Foreground="#F0F6FC" />
+        </StackPanel>
+
+        <TextBlock Text="Exobrain Memory Engine &amp; DAG Tracer"
+                   FontFamily="Inter"
+                   FontSize="13"
+                   HorizontalAlignment="Center"
+                   Foreground="#8B949E" />
+
+        <!-- Status Stage Message -->
+        <TextBlock x:Name="StatusText"
+                   Text="Checking daemon status..."
+                   FontFamily="Inter"
+                   FontSize="13"
+                   FontWeight="SemiBold"
+                   HorizontalAlignment="Center"
+                   Foreground="#58A6FF"
+                   Margin="0,8,0,0" />
+
+        <!-- Indeterminate smooth progress bar -->
+        <ProgressBar IsIndeterminate="True"
+                     Height="4"
+                     CornerRadius="2"
+                     Foreground="#58A6FF"
+                     Background="#1F2636"
+                     MinWidth="360" />
+
+        <!-- Subtitle detail / Zero-VRAM indicator -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="16" Margin="0,4,0,0">
+          <Border Background="#11271D" BorderBrush="#238636" BorderThickness="1" CornerRadius="12" Padding="8,3">
+            <TextBlock Text="0.0 MB VRAM (CPU Pure)"
+                       FontFamily="Inter"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       Foreground="#3FB950" />
+          </Border>
+          <TextBlock Text="SQLite WAL • Hindsight REST • 8765"
+                     FontFamily="Inter"
+                     FontSize="11"
+                     VerticalAlignment="Center"
+                     Foreground="#484F58" />
+        </StackPanel>
+      </StackPanel>
+
+    </Border>
+  </Grid>
+
+</UserControl>

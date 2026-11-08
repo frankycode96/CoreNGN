@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=CoreNGN UI
+Comment=CoreNGN Exobrain Desktop Console (Avalonia)
+# Executed via the session compositor: on Wayland this resolves through the
+# portal to a native Wayland client; on X11/Xorg it falls back to XWayland or
+# direct X11 depending on the Avalonia platform detected at runtime.
+Exec=corengn-ui %U
+Terminal=false
+Icon=corengn-ui
+Categories=Science;Development;System;
+Keywords=ai;memory;agent;exobrain;
+StartupNotify=true
+StartupWMClass=CoreNGN.UI.Desktop

@@ -1,0 +1,34 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CoreNGN.UI.Core", "CoreNGN.UI.Core\CoreNGN.UI.Core.csproj", "{0E8B6E42-D9F7-4D3B-A0E8-CD2A1F5B3140}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CoreNGN.UI.Desktop", "CoreNGN.UI.Desktop\CoreNGN.UI.Desktop.csproj", "{3C0D7FA8-091C-42CA-BEEB-11F122B5CD72}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CoreNGN.UI.Core.Tests", "tests\CoreNGN.UI.Core.Tests\CoreNGN.UI.Core.Tests.csproj", "{C5ACF424-C1F3-40A2-A2EB-B0203B1D797F}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{0E8B6E42-D9F7-4D3B-A0E8-CD2A1F5B3140}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0E8B6E42-D9F7-4D3B-A0E8-CD2A1F5B3140}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0E8B6E42-D9F7-4D3B-A0E8-CD2A1F5B3140}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0E8B6E42-D9F7-4D3B-A0E8-CD2A1F5B3140}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3C0D7FA8-091C-42CA-BEEB-11F122B5CD72}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3C0D7FA8-091C-42CA-BEEB-11F122B5CD72}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3C0D7FA8-091C-42CA-BEEB-11F122B5CD72}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3C0D7FA8-091C-42CA-BEEB-11F122B5CD72}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C5ACF424-C1F3-40A2-A2EB-B0203B1D797F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C5ACF424-C1F3-40A2-A2EB-B0203B1D797F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C5ACF424-C1F3-40A2-A2EB-B0203B1D797F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C5ACF424-C1F3-40A2-A2EB-B0203B1D797F}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
