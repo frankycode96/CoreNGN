@@ -161,10 +161,11 @@ class OmpMentalModelMapper:
             pref_hits = _count_keywords(lowered, _PREFERENCE_KEYWORDS)
             conv_hits = _count_keywords(lowered, _CONVENTION_KEYWORDS)
             dec_hits = _count_keywords(lowered, _DECISION_KEYWORDS)
+            total_hits = pref_hits + conv_hits + dec_hits
 
-            if pref_hits >= conv_hits and pref_hits >= dec_hits:
+            if total_hits > 0 and pref_hits > 0 and pref_hits >= conv_hits and pref_hits >= dec_hits:
                 model = OmpMentalModelType.USER_PREFERENCES
-            elif conv_hits > 0:
+            elif total_hits > 0 and conv_hits > 0 and conv_hits >= dec_hits:
                 model = OmpMentalModelType.PROJECT_CONVENTIONS
             else:
                 # Default bucket: decisions (matches DEFAULT_MENTAL_MODEL).

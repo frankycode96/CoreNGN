@@ -1,9 +1,10 @@
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using CoreNGN.UI.Core.ViewModels;
 
 namespace CoreNGN.UI.Desktop.Views;
 
-/// <summary>Runtime Doctor tab: starts the telemetry SSE pump + health poll with the view's lifetime.</summary>
+/// <summary>Runtime Doctor tab: starts and stops the telemetry SSE pump + health poll with the view's visual-tree lifetime.</summary>
 public partial class RuntimeDoctorView : Avalonia.Controls.UserControl
 {
     private CancellationTokenSource? _telemetryCts;
@@ -14,15 +15,15 @@ public partial class RuntimeDoctorView : Avalonia.Controls.UserControl
     {
         base.OnLoaded(e);
 
-        if (DataContext is CoreNGN.UI.Core.ViewModels.RuntimeDoctorViewModel vm && _telemetryCts is null)
+        if (DataContext is RuntimeDoctorViewModel vm && _telemetryCts is null)
         {
             _telemetryCts = new CancellationTokenSource();
-            vm.StartMonitoring(); // 5s health poll.
-            _ = ConsumeTelemetryAsync(vm, _telemetryCts.Token); // live gauges.
+            vm.StartMonitoring();
+            _ = ConsumeTelemetryAsync(vm, _telemetryCts.Token);
         }
     }
 
-    private static async Task ConsumeTelemetryAsync(CoreNGN.UI.Core.ViewModels.RuntimeDoctorViewModel vm, CancellationToken cancellationToken)
+    private static async Task ConsumeTelemetryAsync(RuntimeDoctorViewModel vm, CancellationToken cancellationToken)
     {
         try
         {
@@ -30,7 +31,7 @@ public partial class RuntimeDoctorView : Avalonia.Controls.UserControl
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // view detached: expected.
+            // View detached from visual tree: expected.
         }
     }
 
@@ -38,8 +39,25 @@ public partial class RuntimeDoctorView : Avalonia.Controls.UserControl
     {
         base.OnUnloaded(e);
 
-        _telemetryCts?.Cancel();
+        if (DataContext is RuntimeDoctorViewModel vm)
+            vm.StopMonitoring();
+
+        var cts = _telemetryCts;
         _telemetryCts = null;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
     }
 
     private void InitializeComponent() => AvaloniaXamlLoader.Load(this);

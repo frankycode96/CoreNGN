@@ -292,6 +292,10 @@ class OmpRetainRequest(BaseModel):
     repo_identifier: Optional[str] = None
     git_branch: Optional[str] = None
     auto_retain: bool = Field(default=True, description="Run System-1 gating before persistence.")
+    validate_code: bool = Field(
+        default=False,
+        description="Explicitly validate payload through the 5-layer AST sandbox and reject if unsafe.",
+    )
     pinned: bool = False
     tags: list[str] = Field(default_factory=list)
     # Backward-compatible legacy CoreNGN retain fields.

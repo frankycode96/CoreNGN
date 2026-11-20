@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace CoreNGN.UI.Core.Models;
 
 /// <summary>One frame of the real-time tracer event bus (WebSocket / SSE).</summary>
@@ -21,8 +23,22 @@ public sealed record TracerEvent
     /// <summary>"ok" | "entered" | "completed" | "error" | "rejected" | ...</summary>
     public string Status { get; init; } = "ok";
 
-    /// <summary>Event-specific payload (task, error, score, action, ...).</summary>
+    /// <summary>Optional top-level rounds_used when emitted at envelope level.</summary>
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public int? RoundsUsed { get; init; }
+
+    /// <summary>Event-specific payload (task, error, score, action, rounds_used, ...).</summary>
     public System.Text.Json.Nodes.JsonNode? Payload { get; init; }
+}
+
+/// <summary>Typed payload for <c>subworker_round</c> events.</summary>
+public sealed record SubWorkerRoundPayloadDto
+{
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public int RoundsUsed { get; init; }
+
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public double ConvergedNoul { get; init; }
 }
 
 /// <summary>First frame sent by the tracer bus on connect: version + ring-buffer replay.</summary>
@@ -30,6 +46,8 @@ public sealed record WelcomeFrame
 {
     /// <summary>"welcome".</summary>
     public string Type { get; init; } = "";
+
+    public string? Version { get; init; }
 
     public List<TracerEvent>? Replay { get; init; }
 }

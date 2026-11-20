@@ -3,7 +3,7 @@ using CoreNGN.UI.Core.ViewModels;
 
 namespace CoreNGN.UI.Core.Tests;
 
-/// <summary>Covers recall execution, the &lt;300 token budget math, and branch scoping.</summary>
+/// <summary>Covers recall execution, the &lt;300 token budget math, branch scoping, and ObservableCollection / PropertyChanged notifications.</summary>
 public class RecallViewModelTests
 {
     private static FakeCoreNgnApiClient CreateClient(out OmpRecallResponse response)
@@ -28,17 +28,49 @@ public class RecallViewModelTests
     }
 
     [Fact]
-    public async Task RecallQueryAsync_PopulatesResultsFromClient()
+    public async Task RecallQueryAsync_PopulatesResultsAndRaisesCollectionChanged()
     {
         var client = CreateClient(out _);
         var vm = new RecallViewModel(client) { Query = "how do we handle sync?" };
 
+        var collectionChanges = 0;
+        vm.Items.CollectionChanged += (_, _) => collectionChanges++;
+
+        Assert.True(vm.IsEmpty);
         await vm.RecallQueryAsync();
 
         Assert.Equal(2, vm.Items.Count);
+        Assert.False(vm.IsEmpty);
+        Assert.True(vm.HasSearched);
+        Assert.True(collectionChanges > 0);
         Assert.Equal("synthesized context", vm.ContextPayload);
         Assert.Equal(150, vm.EstimatedTokens);
         Assert.Equal(42.7, vm.LatencyMs);
+    }
+
+    [Fact]
+    public void ChangingEstimatedTokensOrMaxTokenCeiling_NotifiesTokenBudgetPercentAndIsAtCeiling()
+    {
+        var client = CreateClient(out _);
+        var vm = new RecallViewModel(client);
+
+        var notifiedProps = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+                notifiedProps.Add(e.PropertyName);
+        };
+
+        vm.EstimatedTokens = 299;
+
+        Assert.Contains(nameof(RecallViewModel.TokenBudgetPercent), notifiedProps);
+        Assert.Contains(nameof(RecallViewModel.IsAtCeiling), notifiedProps);
+
+        notifiedProps.Clear();
+        vm.MaxTokenCeiling = 250;
+
+        Assert.Contains(nameof(RecallViewModel.TokenBudgetPercent), notifiedProps);
+        Assert.Contains(nameof(RecallViewModel.IsAtCeiling), notifiedProps);
     }
 
     [Fact]
@@ -46,7 +78,7 @@ public class RecallViewModelTests
     {
         var client = CreateClient(out _);
         var vm = new RecallViewModel(client) { Query = "  sync strategy  " };
-        await vm.LoadBranchesAsync(); // pre-selects the active branch.
+        await vm.LoadBranchesAsync();
 
         await vm.RecallQueryAsync();
 
@@ -64,7 +96,7 @@ public class RecallViewModelTests
         await vm.RecallQueryAsync();
 
         Assert.Equal("Enter a query first.", vm.StatusMessage);
-        Assert.Null(client.LastRecallRequest); // no HTTP call.
+        Assert.Null(client.LastRecallRequest);
     }
 
     [Fact]
@@ -73,14 +105,14 @@ public class RecallViewModelTests
         var client = CreateClient(out _);
         var vm = new RecallViewModel(client);
 
-        vm.EstimatedTokens = 150; // ceiling defaults to 299.
+        vm.EstimatedTokens = 150;
         Assert.Equal(150 / 299.0, vm.TokenBudgetPercent, precision: 4);
 
         vm.EstimatedTokens = 299;
-        Assert.Equal(1.0, vm.TokenBudgetPercent, precision: 4); // clamped at the ceiling.
+        Assert.Equal(1.0, vm.TokenBudgetPercent, precision: 4);
 
         vm.EstimatedTokens = 500;
-        Assert.Equal(1.0, vm.TokenBudgetPercent, precision: 4); // never exceeds 1.0.
+        Assert.Equal(1.0, vm.TokenBudgetPercent, precision: 4);
     }
 
     [Fact]
@@ -116,10 +148,8 @@ public class RecallViewModelTests
         await vm.LoadBranchesAsync();
 
         Assert.Equal(2, vm.BranchOptions.Count);
-        // Trunk sorts first.
         Assert.Equal("main", vm.BranchOptions[0].Name);
         Assert.True(vm.BranchOptions[0].IsTrunk);
-        // Active branch is pre-selected.
         Assert.NotNull(vm.SelectedBranch);
         Assert.Equal("main", vm.SelectedBranch!.Name);
     }
@@ -128,7 +158,7 @@ public class RecallViewModelTests
     public async Task RecallQueryAsync_UpdatesCeilingFromResponse()
     {
         var client = CreateClient(out _);
-        client.RecallResponse = client.RecallResponse with { MaxTokenCeiling = 250 }; // daemon reports a tighter ceiling.
+        client.RecallResponse = client.RecallResponse with { MaxTokenCeiling = 250 };
         var vm = new RecallViewModel(client) { Query = "q" };
 
         await vm.RecallQueryAsync();

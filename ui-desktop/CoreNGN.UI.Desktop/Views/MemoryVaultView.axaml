@@ -9,6 +9,45 @@
   </UserControl.Resources>
 
   <DockPanel Margin="12">
+    <!-- Loading bar -->
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="3" Margin="0,0,0,6" />
+
+    <!-- Error banner -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding HasError}"
+            Background="#FF3A1219"
+            BorderBrush="#FFE5484D"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,6"
+            Margin="0,0,0,8">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" Padding="8,2" FontSize="11" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFFFB2B6" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
+    <!-- Two-step Prune confirmation banner -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding IsPruneConfirmPending}"
+            Background="#FF33260C"
+            BorderBrush="#FFF2B34E"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,6"
+            Margin="0,0,0,8">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+          <Button Content="Confirm Permanent Prune" Command="{Binding PruneCommand}" Background="#FFE5484D" Foreground="#FFFFFFFF" Padding="10,4" FontWeight="SemiBold" />
+          <Button Content="Cancel" Command="{Binding CancelPruneCommand}" Padding="10,4" />
+        </StackPanel>
+        <TextBlock Text="⚠ Prune dry-run completed. Confirm permanent deletion of outdated / low-salience unpinned records?"
+                   Foreground="#FFF2B34E"
+                   VerticalAlignment="Center"
+                   TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
     <!-- Toolbar: category filter + curation commands + explain query -->
     <Border DockPanel.Dock="Top" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
       <StackPanel Spacing="8">
@@ -38,8 +77,15 @@
       </StackPanel>
     </Border>
 
-    <!-- Status line -->
-    <TextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" Margin="4,8" Foreground="{StaticResource TokenTextSecondary}" />
+    <!-- Status line & Empty state notice -->
+    <DockPanel DockPanel.Dock="Bottom" Margin="4,8">
+      <TextBlock DockPanel.Dock="Right"
+                 IsVisible="{Binding IsEmpty}"
+                 Text="Vault empty — click Load to fetch facts and episodes."
+                 Foreground="{StaticResource TokenTextSecondary}"
+                 FontStyle="Italic" />
+      <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource TokenTextSecondary}" />
+    </DockPanel>
 
     <!-- Facts + episodes grids + Explain Breakdown side panel (Phase D) -->
     <Grid ColumnDefinitions="*,*,360">
@@ -47,6 +93,9 @@
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Declarative facts" FontWeight="SemiBold" Padding="8,6" />
           <DataGrid ItemsSource="{Binding Facts}" SelectedItem="{Binding SelectedFact}" AutoGenerateColumns="False" IsReadOnly="True">
+            <DataGrid.KeyBindings>
+              <KeyBinding Gesture="Ctrl+Delete" Command="{Binding ForgetCommand}" />
+            </DataGrid.KeyBindings>
             <DataGrid.Columns>
               <DataGridTextColumn Header="Key" Binding="{Binding Key}" Width="*" />
               <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="140" />
@@ -62,6 +111,9 @@
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Episodic artifacts" FontWeight="SemiBold" Padding="8,6" />
           <DataGrid ItemsSource="{Binding Episodes}" SelectedItem="{Binding SelectedEpisode}" AutoGenerateColumns="False" IsReadOnly="True">
+            <DataGrid.KeyBindings>
+              <KeyBinding Gesture="Ctrl+Delete" Command="{Binding ForgetCommand}" />
+            </DataGrid.KeyBindings>
             <DataGrid.Columns>
               <DataGridTextColumn Header="Task" Binding="{Binding Task}" Width="*" />
               <DataGridTextColumn Header="Quality" Binding="{Binding QualityScore, StringFormat='0.00'}" Width="80" />

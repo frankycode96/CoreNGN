@@ -196,9 +196,16 @@ def _build_parser() -> argparse.ArgumentParser:
     bench_p.add_argument("--iterations", type=int, default=100, help="Synthetic persistence iterations (default: 100)")
     bench_p.add_argument("--format", choices=["markdown", "json", "both"], default="both")
     # 10. `agentic serve` (Phase A Hindsight daemon)
+    import os
+
+    default_host = os.environ.get("CORENGN_HOST", "127.0.0.1")
+    try:
+        default_port = int(os.environ.get("CORENGN_PORT", "8766"))
+    except ValueError:
+        default_port = 8766
     serve_p = subparsers.add_parser("serve", help="Run the CoreNGN Exobrain REST/SSE/WS telemetry daemon")
-    serve_p.add_argument("--host", type=str, default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    serve_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
+    serve_p.add_argument("--host", type=str, default=default_host, help=f"Bind host (default: {default_host})")
+    serve_p.add_argument("--port", type=int, default=default_port, help=f"Bind port (default: {default_port})")
     serve_p.add_argument(
         "--repo-root",
         type=str,

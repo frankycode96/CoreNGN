@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  python-engine:
+    name: Python Engine (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" || pip install -e . pytest httpx fastapi uvicorn pydantic numpy
+
+      - name: Run pytest
+        env:
+          PYTHONPATH: engine/src
+        run: pytest engine/tests -q
+
+  dotnet-ui:
+    name: .NET Desktop UI (build & test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore ui-desktop
+
+      - name: Build Release
+        run: dotnet build ui-desktop -c Release --no-restore
+
+      - name: Run xUnit tests
+        run: dotnet test ui-desktop -c Release --no-build --verbosity normal

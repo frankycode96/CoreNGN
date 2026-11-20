@@ -8,7 +8,7 @@ namespace CoreNGN.UI.Core.Services;
 /// </summary>
 public interface ICoreNgnApiClient : IAsyncDisposable
 {
-    /// <summary>Base address of the running daemon (e.g. http://127.0.0.1:8765).</summary>
+    /// <summary>Base address of the running daemon (e.g. http://127.0.0.1:8766).</summary>
     Uri BaseUri { get; }
 
     // ------------------------------------------------------------------
@@ -51,6 +51,10 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     /// <summary><c>GET /memory/explain</c> — hybrid retrieval explanation with per-candidate score breakdowns.</summary>
     Task<ExplainResponse> ExplainAsync(string query, int topK = 8, CancellationToken cancellationToken = default);
 
+    /// <summary><c>POST /memory/explain</c> — POST variant of hybrid retrieval explanation.</summary>
+    Task<ExplainResponse> ExplainPostAsync(string query, int topK = 8, CancellationToken cancellationToken = default) =>
+        ExplainAsync(query, topK, cancellationToken);
+
     // ------------------------------------------------------------------
     // Git branch scoping
     // ------------------------------------------------------------------
@@ -81,7 +85,7 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     /// <summary>
     /// Live tracer event channel over the SSE variant (<c>/ws/tracer/sse</c>).
     /// Automatically reconnects with exponential backoff; on each reconnect the daemon's
-    /// ring-buffer replay is re-delivered (deduplicated by sequence number).
+    /// ring-buffer replay is re-delivered (deduplicated by sequence number, resetting when the daemon restarts).
     /// </summary>
     IAsyncEnumerable<TracerEvent> TracerStream(CancellationToken cancellationToken);
 

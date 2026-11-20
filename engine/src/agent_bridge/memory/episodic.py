@@ -1,9 +1,10 @@
-"""Semantic & Episodic Memory Layer (`episodic_artifacts` + SQLite FTS5 + CPU Vectors + RRF).
+"""Semantic & Episodic Memory Layer (`episodic_artifacts` + SQLite FTS5 + `vec_episodic` + RRF).
 
 Stores only validated (Task, Final_Artifact) pairs scoped by `(repo_identifier, git_branch)`,
 discarding intermediate tool-calls and error traces. Provides sub-millisecond hybrid retrieval
-combining SQLite FTS5 BM25, CPU-embedded float32 vector cosine similarity, Reciprocal Rank Fusion
-(RRF, k=60), and temporal recency decay.
+combining SQLite FTS5 BM25, `vec_episodic` (`vec0` virtual table with cosine scan fallback),
+Reciprocal Rank Fusion (RRF, k=60) over the **union** of BM25 and Vector candidates, and
+temporal recency decay.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
@@ -129,7 +131,7 @@ def compute_normalized_rrf(
 
 
 class EpisodicMemoryStore:
-    """Manages Git-scoped validated episodic artifacts with FTS5 BM25 + CPU vector + RRF hybrid search."""
+    """Manages Git-scoped validated episodic artifacts with FTS5 BM25 + `vec_episodic` + RRF hybrid search."""
 
     _FORBIDDEN_ERROR_MARKERS = (
         "traceback (most recent call last):",
@@ -257,10 +259,11 @@ class EpisodicMemoryStore:
         all_branches: bool = False,
         rrf_k: int = DEFAULT_RRF_K,
     ) -> list[EpisodicArtifact]:
-        """Hybrid retrieval fusing SQLite FTS5 BM25, CPU vector cosine similarity, and RRF (k=60).
+        """Hybrid retrieval fusing SQLite FTS5 BM25, `vec_episodic` (`vec0` + cosine fallback), and RRF (k=60).
 
-        ``repo_identifier`` scopes the search to an explicit repository (e.g. a
-        Hindsight client's repo id); when omitted the engine's Git context is used.
+        Computes Reciprocal Rank Fusion over the **union** of BM25 candidates and Vector
+        candidates so strong lexical matches outside the top-K vector pool (and vice versa)
+        are never dropped before fusion.
         """
         w_bm25 = self.engine.config.budget.bm25_weight if bm25_weight is None else bm25_weight
         w_vec = self.engine.config.budget.vector_weight if vector_weight is None else vector_weight
@@ -278,76 +281,179 @@ class EpisodicMemoryStore:
         query_blob = serialize_f32_vector(query_vec)
         fts_query = self._sanitize_fts5_query(query)
 
+        candidate_limit = max(int(top_k) * 10, 50)
         bm25_by_id: dict[int, float] = {}
-        bm25_rank_by_id: dict[int, int] = {}
+        rows_by_id: dict[int, dict[str, Any]] = {}
+        vec_sim_by_id: dict[int, float] = {}
 
         with self.engine.connection() as conn:
+            # 1. Scoped BM25 lexical candidates from FTS5
             if fts_query:
-                fts_rows = conn.execute(
-                    """
-                    SELECT rowid AS id, (-1.0 * bm25(episodic_artifacts_fts, 2.0, 1.0, 0.5)) AS raw_bm25
-                    FROM episodic_artifacts_fts
-                    WHERE episodic_artifacts_fts MATCH ?
-                    ORDER BY bm25(episodic_artifacts_fts)
-                    LIMIT ?;
-                    """,
-                    (fts_query, max(top_k * 8, 40)),
-                ).fetchall()
-                for rank_idx, r in enumerate(fts_rows, start=1):
+                if visible_branches is None:
+                    fts_rows = conn.execute(
+                        """
+                        SELECT
+                            e.id, e.repo_identifier, e.git_branch, e.task, e.final_artifact,
+                            e.tags_json, e.quality_score, e.pinned, e.created_at,
+                            vec_cosine_similarity(e.embedding, ?) AS vec_sim,
+                            (-1.0 * bm25(episodic_artifacts_fts, 2.0, 1.0, 0.5)) AS raw_bm25
+                        FROM episodic_artifacts_fts
+                        JOIN episodic_artifacts e ON e.id = episodic_artifacts_fts.rowid
+                        WHERE episodic_artifacts_fts MATCH ? AND e.repo_identifier = ?
+                        ORDER BY bm25(episodic_artifacts_fts)
+                        LIMIT ?;
+                        """,
+                        (query_blob, fts_query, target_repo, candidate_limit),
+                    ).fetchall()
+                else:
+                    placeholders = ", ".join("?" for _ in visible_branches)
+                    fts_rows = conn.execute(
+                        f"""
+                        SELECT
+                            e.id, e.repo_identifier, e.git_branch, e.task, e.final_artifact,
+                            e.tags_json, e.quality_score, e.pinned, e.created_at,
+                            vec_cosine_similarity(e.embedding, ?) AS vec_sim,
+                            (-1.0 * bm25(episodic_artifacts_fts, 2.0, 1.0, 0.5)) AS raw_bm25
+                        FROM episodic_artifacts_fts
+                        JOIN episodic_artifacts e ON e.id = episodic_artifacts_fts.rowid
+                        WHERE episodic_artifacts_fts MATCH ?
+                          AND e.repo_identifier = ?
+                          AND e.git_branch IN ({placeholders})
+                        ORDER BY bm25(episodic_artifacts_fts)
+                        LIMIT ?;
+                        """,
+                        [query_blob, fts_query, target_repo, *visible_branches, candidate_limit],
+                    ).fetchall()
+
+                for r in fts_rows:
                     rid = int(r["id"])
-                    bm25_by_id[rid] = max(0.0, float(r["raw_bm25"]))
-                    bm25_rank_by_id[rid] = rank_idx
+                    bm25_by_id[rid] = max(0.0, float(r["raw_bm25"] or 0.0))
+                    rows_by_id[rid] = dict(r)
+                    vec_sim_by_id[rid] = max(0.0, float(r["vec_sim"] or 0.0))
 
-            if visible_branches is None:
-                candidate_rows = conn.execute(
-                    """
-                    SELECT
-                        id, repo_identifier, git_branch, task, final_artifact,
-                        tags_json, quality_score, pinned, created_at,
-                        vec_cosine_similarity(embedding, ?) AS vec_sim
-                    FROM episodic_artifacts
-                    WHERE repo_identifier = ?
-                    ORDER BY vec_sim DESC, id DESC
-                    LIMIT ?;
-                    """,
-                    (query_blob, target_repo, max(top_k * 10, 50)),
-                ).fetchall()
-            else:
-                placeholders = ", ".join("?" for _ in visible_branches)
-                params: list[Any] = [query_blob, target_repo, *visible_branches, max(top_k * 10, 50)]
-                candidate_rows = conn.execute(
-                    f"""
-                    SELECT
-                        id, repo_identifier, git_branch, task, final_artifact,
-                        tags_json, quality_score, pinned, created_at,
-                        vec_cosine_similarity(embedding, ?) AS vec_sim
-                    FROM episodic_artifacts
-                    WHERE repo_identifier = ? AND git_branch IN ({placeholders})
-                    ORDER BY vec_sim DESC, id DESC
-                    LIMIT ?;
-                    """,
-                    params,
-                ).fetchall()
+            # 2. Vector candidates via `vec_episodic` (`vec0`) virtual table first
+            vec0_rows: list[sqlite3.Row] = []
+            if self.engine.sqlite_vec_enabled and float(np.linalg.norm(query_vec)) > 1e-12:
+                try:
+                    if visible_branches is None:
+                        vec0_rows = conn.execute(
+                            """
+                            SELECT
+                                e.id, e.repo_identifier, e.git_branch, e.task, e.final_artifact,
+                                e.tags_json, e.quality_score, e.pinned, e.created_at,
+                                v.distance AS l2_distance,
+                                vec_cosine_similarity(e.embedding, ?) AS vec_sim
+                            FROM (
+                                SELECT artifact_id, distance
+                                FROM vec_episodic
+                                WHERE embedding MATCH ? AND k = ?
+                            ) v
+                            JOIN episodic_artifacts e ON e.id = v.artifact_id
+                            WHERE e.repo_identifier = ?
+                            ORDER BY v.distance ASC, e.id DESC;
+                            """,
+                            (query_blob, query_blob, candidate_limit * 2, target_repo),
+                        ).fetchall()
+                    else:
+                        placeholders = ", ".join("?" for _ in visible_branches)
+                        vec0_rows = conn.execute(
+                            f"""
+                            SELECT
+                                e.id, e.repo_identifier, e.git_branch, e.task, e.final_artifact,
+                                e.tags_json, e.quality_score, e.pinned, e.created_at,
+                                v.distance AS l2_distance,
+                                vec_cosine_similarity(e.embedding, ?) AS vec_sim
+                            FROM (
+                                SELECT artifact_id, distance
+                                FROM vec_episodic
+                                WHERE embedding MATCH ? AND k = ?
+                            ) v
+                            JOIN episodic_artifacts e ON e.id = v.artifact_id
+                            WHERE e.repo_identifier = ? AND e.git_branch IN ({placeholders})
+                            ORDER BY v.distance ASC, e.id DESC;
+                            """,
+                            [query_blob, query_blob, candidate_limit * 2, target_repo, *visible_branches],
+                        ).fetchall()
+                except sqlite3.Error:
+                    vec0_rows = []
 
-        if not candidate_rows:
+            for r in vec0_rows:
+                rid = int(r["id"])
+                rows_by_id[rid] = dict(r)
+                if r["vec_sim"] is not None and float(r["vec_sim"]) > 0.0:
+                    sim = float(r["vec_sim"])
+                else:
+                    dist = float(r["l2_distance"] or 0.0)
+                    sim = max(0.0, 1.0 - (dist * dist) / 2.0)
+                vec_sim_by_id[rid] = max(vec_sim_by_id.get(rid, 0.0), sim)
+
+            # 3. Fallback / supplement via cosine scan when `vec_episodic` is unpopulated or has < top_k matches
+            if len(vec0_rows) < min(int(top_k), candidate_limit):
+                if visible_branches is None:
+                    scan_rows = conn.execute(
+                        """
+                        SELECT
+                            id, repo_identifier, git_branch, task, final_artifact,
+                            tags_json, quality_score, pinned, created_at,
+                            vec_cosine_similarity(embedding, ?) AS vec_sim
+                        FROM episodic_artifacts
+                        WHERE repo_identifier = ?
+                        ORDER BY vec_sim DESC, id DESC
+                        LIMIT ?;
+                        """,
+                        (query_blob, target_repo, candidate_limit),
+                    ).fetchall()
+                else:
+                    placeholders = ", ".join("?" for _ in visible_branches)
+                    scan_rows = conn.execute(
+                        f"""
+                        SELECT
+                            id, repo_identifier, git_branch, task, final_artifact,
+                            tags_json, quality_score, pinned, created_at,
+                            vec_cosine_similarity(embedding, ?) AS vec_sim
+                        FROM episodic_artifacts
+                        WHERE repo_identifier = ? AND git_branch IN ({placeholders})
+                        ORDER BY vec_sim DESC, id DESC
+                        LIMIT ?;
+                        """,
+                        [query_blob, target_repo, *visible_branches, candidate_limit],
+                    ).fetchall()
+
+                for r in scan_rows:
+                    rid = int(r["id"])
+                    if rid not in rows_by_id:
+                        rows_by_id[rid] = dict(r)
+                    vec_sim_by_id[rid] = max(vec_sim_by_id.get(rid, 0.0), max(0.0, float(r["vec_sim"] or 0.0)))
+
+        # 4. Union of BM25 candidates and Vector candidates before computing RRF
+        union_ids = set(rows_by_id.keys())
+        if not union_ids:
             return []
 
-        visible_ids = {int(r["id"]) for r in candidate_rows}
-        max_bm25 = max((v for k, v in bm25_by_id.items() if k in visible_ids), default=0.0)
+        max_bm25 = max((bm25_by_id.get(rid, 0.0) for rid in union_ids), default=0.0)
 
-        # Re-rank visible BM25 matches sequentially (1..M) within visible candidates
-        visible_bm25_sorted = sorted(
-            (rid for rid in visible_ids if rid in bm25_rank_by_id),
-            key=lambda rid: bm25_rank_by_id[rid],
+        # Rank BM25 candidates sequentially (1..M_bm25) across the union
+        bm25_ranked_ids = sorted(
+            (rid for rid in union_ids if bm25_by_id.get(rid, 0.0) > 0.0),
+            key=lambda rid: (bm25_by_id[rid], rid),
+            reverse=True,
         )
-        norm_bm25_ranks = {rid: idx for idx, rid in enumerate(visible_bm25_sorted, start=1)}
+        norm_bm25_ranks = {rid: idx for idx, rid in enumerate(bm25_ranked_ids, start=1)}
+
+        # Rank Vector candidates sequentially (1..M_vec) across the union
+        vec_ranked_ids = sorted(
+            (rid for rid in union_ids if vec_sim_by_id.get(rid, 0.0) > 1e-6),
+            key=lambda rid: (vec_sim_by_id[rid], rid),
+            reverse=True,
+        )
+        norm_vec_ranks = {rid: idx for idx, rid in enumerate(vec_ranked_ids, start=1)}
 
         results: list[EpisodicArtifact] = []
-        for vec_rank_idx, r in enumerate(candidate_rows, start=1):
-            row_id = int(r["id"])
+        for row_id in union_ids:
+            r = rows_by_id[row_id]
             raw_bm25 = bm25_by_id.get(row_id, 0.0)
             norm_bm25 = (raw_bm25 / max_bm25) if max_bm25 > 1e-9 else 0.0
-            vec_sim = max(0.0, float(r["vec_sim"] or 0.0))
+            vec_sim = vec_sim_by_id.get(row_id, 0.0)
             quality = float(r["quality_score"] or 1.0)
             created_str = str(r["created_at"])
             recency = compute_recency_decay(created_str)
@@ -356,7 +462,7 @@ class EpisodicMemoryStore:
             pin_boost = 1.05 if int(r["pinned"] or 0) == 1 else 1.0
 
             b_rank = norm_bm25_ranks.get(row_id)
-            v_rank = vec_rank_idx if vec_sim > 1e-6 else None
+            v_rank = norm_vec_ranks.get(row_id)
             rrf_norm = compute_normalized_rrf(
                 bm25_rank=b_rank,
                 vector_rank=v_rank,
@@ -366,7 +472,6 @@ class EpisodicMemoryStore:
             )
 
             linear_relevance = (w_bm25 * norm_bm25) + (w_vec * vec_sim)
-            # Fuse scale-free RRF rank score (35%) with calibrated linear magnitude (65%)
             fused_relevance = (0.65 * linear_relevance) + (0.35 * rrf_norm)
             hybrid = fused_relevance * (0.85 + 0.15 * quality) * recency * branch_boost * pin_boost
             hybrid = min(1.0, hybrid)

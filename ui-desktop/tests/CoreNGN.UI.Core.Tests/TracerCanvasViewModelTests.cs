@@ -5,7 +5,7 @@ using CoreNGN.UI.Core.ViewModels;
 
 namespace CoreNGN.UI.Core.Tests;
 
-/// <summary>Covers the 4-node DAG state machine driven by live tracer events.</summary>
+/// <summary>Covers the 4-node DAG state machine driven by live tracer events, integer rounds_used, and time-travel client calls.</summary>
 public class TracerCanvasViewModelTests
 {
     private static TracerEvent Event(string type, string? node = null, string status = "ok", JsonNode? payload = null) => new()
@@ -61,6 +61,24 @@ public class TracerCanvasViewModelTests
         vm.ApplyEvent(Event("node_transition", "Ghost_Node", status: "entered"));
 
         Assert.All(vm.Nodes, n => Assert.Equal(NodeState.Idle, n.State));
+    }
+
+    [Fact]
+    public void SubworkerRound_HandlesIntegerAndStringRoundsUsedWithoutThrowing()
+    {
+        var vm = new TracerViewModel(new FakeCoreNgnApiClient());
+
+        // Backend app.py sends integer rounds_used: {"rounds_used": 3, "converged_noul": 0.92}
+        vm.ApplyEvent(Event("subworker_round", "SubWorker_Node", payload: JsonNode.Parse("""{"rounds_used":3,"converged_noul":0.92}""")));
+
+        Assert.Equal(3, vm.LastRoundsUsed);
+        Assert.Equal("rounds=3", vm.Nodes.Single(n => n.Name == "SubWorker_Node").LastEventSummary);
+        Assert.Contains(vm.EventLog, l => l.Contains("subworker round 3"));
+
+        // Also handles string rounds_used
+        vm.ApplyEvent(Event("subworker_round", "SubWorker_Node", payload: JsonNode.Parse("""{"rounds_used":"5"}""")));
+        Assert.Equal(5, vm.LastRoundsUsed);
+        Assert.Equal("rounds=5", vm.Nodes.Single(n => n.Name == "SubWorker_Node").LastEventSummary);
     }
 
     [Fact]
@@ -120,7 +138,7 @@ public class TracerCanvasViewModelTests
         Assert.Equal(1, vm.EventTick);
 
         vm.ApplyEvent(Event("heartbeat"));
-        Assert.Equal(1, vm.EventTick); // heartbeat is log-only.
+        Assert.Equal(1, vm.EventTick);
 
         vm.ApplyEvent(Event("gatekeeper_verdict", payload: JsonNode.Parse("""{"score":0.9,"action":"pass"}""")));
         Assert.Equal(2, vm.EventTick);
@@ -149,6 +167,7 @@ public class TracerCanvasViewModelTests
 
         Assert.Equal(200, vm.EventLog.Count);
     }
+
     // ------------------------------------------------------------------
     // Phase D: time-travel intercept & operator actions
     // ------------------------------------------------------------------
@@ -206,7 +225,7 @@ public class TracerCanvasViewModelTests
         Assert.NotNull(client.LastResumeRequest);
         Assert.Equal("resume", client.LastResumeRequest!.Action);
         Assert.Equal("thread-1", client.LastResumeRequest.ThreadId);
-        Assert.False(vm.IsIntercepted); // optimistic local clear.
+        Assert.False(vm.IsIntercepted);
     }
 
     [Fact]

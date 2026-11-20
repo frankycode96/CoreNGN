@@ -745,11 +745,11 @@ async def retain_memories(
                     "document_id": doc_id,
                 }
             )
-        except Exception as exc:
+        except Exception:
             retained_records.append(
                 {
                     "retained": False,
-                    "error": str(exc),
+                    "error": "retention_failed",
                     "document_id": doc_id,
                 }
             )

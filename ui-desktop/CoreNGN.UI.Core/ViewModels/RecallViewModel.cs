@@ -1,7 +1,8 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
 
 namespace CoreNGN.UI.Core.ViewModels;
 
@@ -29,7 +30,7 @@ public partial class RecallViewModel : ObservableObject
     private string _query = "";
 
     /// <summary>All branches returned by the daemon (trunk + feature branches).</summary>
-    public List<BranchOption> BranchOptions { get; } = [];
+    public ObservableCollection<BranchOption> BranchOptions { get; } = new();
 
     /// <summary>Currently selected branch (null = daemon default scope).</summary>
     [ObservableProperty]
@@ -39,8 +40,8 @@ public partial class RecallViewModel : ObservableObject
     // Results
     // ------------------------------------------------------------------
 
-    /// <summary>Flat list of recalled items for the results grid.</summary>
-    public List<OmpRecalledItem> Items { get; } = [];
+    /// <summary>Observable list of recalled items for the results grid.</summary>
+    public ObservableCollection<OmpRecalledItem> Items { get; } = new();
 
     /// <summary>Synthesized context payload ready for prompt injection.</summary>
     [ObservableProperty]
@@ -48,10 +49,14 @@ public partial class RecallViewModel : ObservableObject
 
     /// <summary>Estimated tokens of <see cref="ContextPayload"/> (strictly &lt;300).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TokenBudgetPercent))]
+    [NotifyPropertyChangedFor(nameof(IsAtCeiling))]
     private int _estimatedTokens;
 
     /// <summary>Token ceiling enforced by the daemon (&le;299).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TokenBudgetPercent))]
+    [NotifyPropertyChangedFor(nameof(IsAtCeiling))]
     private int _maxTokenCeiling = 299;
 
     /// <summary>Budget bar fill ratio in [0, 1]: estimated tokens vs. ceiling.</summary>
@@ -67,12 +72,26 @@ public partial class RecallViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage = "";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _errorMessage;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private bool _hasSearched;
+
+    /// <summary>True when no query is running and no recalled items are displayed.</summary>
+    public bool IsEmpty => !IsBusy && Items.Count == 0;
+
     // ------------------------------------------------------------------
     // Commands & lifecycle
     // ------------------------------------------------------------------
 
     public IAsyncRelayCommand LoadBranchesCommand { get; }
     public IAsyncRelayCommand RecallCommand { get; }
+    public IRelayCommand DismissErrorCommand { get; }
 
     /// <param name="client">CoreNGN daemon client.</param>
     public RecallViewModel(ICoreNgnApiClient client)
@@ -80,17 +99,22 @@ public partial class RecallViewModel : ObservableObject
         _client = client ?? throw new ArgumentNullException(nameof(client));
         LoadBranchesCommand = new AsyncRelayCommand(() => LoadBranchesAsync(), CanExecute);
         RecallCommand = new AsyncRelayCommand(RecallQueryAsync, CanExecute);
+        DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
+        Items.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
     }
 
     private bool CanExecute() => !IsBusy;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyCanExecuteChangedFor(nameof(LoadBranchesCommand), nameof(RecallCommand))]
     private bool _isBusy;
 
     /// <summary>Loads the branch selector from <c>GET /memory/branches</c>.</summary>
     public async Task LoadBranchesAsync(CancellationToken cancellationToken = default)
     {
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
             var response = await _client.GetBranchesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -103,7 +127,8 @@ public partial class RecallViewModel : ObservableObject
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Branch load failed: {ex.Message}";
+            ErrorMessage = $"Branch load failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -121,13 +146,14 @@ public partial class RecallViewModel : ObservableObject
         }
 
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
             var request = new OmpRecallRequest
             {
                 Query = Query.Trim(),
                 GitBranch = SelectedBranch?.Name,
-                MaxTokens = 299, // strict &lt;300 ceiling.
+                MaxTokens = 299, // strict <300 ceiling.
             };
 
             var response = await _client.RecallAsync(request, cancellationToken).ConfigureAwait(false);
@@ -138,11 +164,13 @@ public partial class RecallViewModel : ObservableObject
             EstimatedTokens = response.EstimatedTokens;
             MaxTokenCeiling = response.MaxTokenCeiling > 0 ? response.MaxTokenCeiling : 299;
             LatencyMs = response.LatencyMs;
+            HasSearched = true;
             StatusMessage = $"Recalled {Items.Count} items in {LatencyMs:0.##} ms ({EstimatedTokens}/{MaxTokenCeiling} tokens).";
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Recall failed: {ex.Message}";
+            ErrorMessage = $"Recall failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
