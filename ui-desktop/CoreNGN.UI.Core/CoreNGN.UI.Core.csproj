@@ -12,4 +12,12 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\CoreNGN.UI.Foundation\src\CoreNGN.UI.Foundation\CoreNGN.UI.Foundation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="CoreNGN.UI.Foundation" />
+  </ItemGroup>
+
 </Project>

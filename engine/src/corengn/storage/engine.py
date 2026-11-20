@@ -45,6 +45,14 @@ from agent_bridge.memory.engine import (
     detect_sqlite_vec_platform_guidance,
     validate_sql_identifier,
 )
+from corengn_kernel.storage import (
+    SQLiteWALPool,
+    cosine_matrix_scores,
+    pack_f32,
+    rrf_fuse,
+    unpack_f32,
+    unpack_f32_list,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,20 +72,12 @@ class PinnedMemoryError(PinnedFactError):
 
 def serialize_f32_vector(vector: list[float] | tuple[float, ...] | np.ndarray) -> bytes:
     """Pack a 1-D float vector into a little-endian float32 BLOB."""
-    if isinstance(vector, np.ndarray):
-        arr = np.asarray(vector, dtype=np.float32).ravel()
-        return struct.pack(f"<{len(arr)}f", *arr.tolist())
-    return struct.pack(f"<{len(vector)}f", *vector)
+    return pack_f32(vector)
 
 
 def deserialize_f32_vector(blob: bytes | None) -> list[float] | None:
     """Unpack a float32 BLOB back to a Python list of floats."""
-    if not blob:
-        return None
-    count = len(blob) // 4
-    if count == 0:
-        return None
-    return list(struct.unpack(f"<{count}f", blob))
+    return unpack_f32_list(blob)
 
 
 # ---------------------------------------------------------------------------

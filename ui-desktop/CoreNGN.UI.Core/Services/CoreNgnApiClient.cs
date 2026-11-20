@@ -89,24 +89,8 @@ public sealed class CoreNgnApiClient : ICoreNgnApiClient, IDisposable, IAsyncDis
     /// Evaluates whether an incoming sequence number should be accepted, resetting <paramref name="lastSeq"/> to 0
     /// when a daemon restart produces a lower sequence number than previously observed.
     /// </summary>
-    public static bool TryAdvanceSequence(long incomingSeq, ref long lastSeq, bool isReconnectFirstFrame = false)
-    {
-        if (lastSeq >= 0 && (incomingSeq < lastSeq || (isReconnectFirstFrame && incomingSeq == 0 && lastSeq > 0)))
-        {
-            // Daemon restarted and its monotonic sequence counter reset to 0 / 1.
-            lastSeq = 0;
-            if (incomingSeq == 0)
-            {
-                return true;
-            }
-        }
-
-        if (incomingSeq <= lastSeq)
-            return false;
-
-        lastSeq = incomingSeq;
-        return true;
-    }
+    public static bool TryAdvanceSequence(long incomingSeq, ref long lastSeq, bool isReconnectFirstFrame = false) =>
+        SseStreamClient.TryAdvanceSequence(incomingSeq, ref lastSeq, isReconnectFirstFrame);
 
     /// <summary>
     /// Parses a JSON frame envelope and checks whether its root <c>"type"</c> field is <c>"welcome"</c>.

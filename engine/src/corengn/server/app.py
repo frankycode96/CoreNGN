@@ -66,6 +66,7 @@ from corengn.server.sse_bus import (
     sse_headers,
 )
 from corengn.storage.engine import SCHEMA_VERSION
+from corengn_kernel.security import configure_local_daemon_security
 
 from agent_bridge.memory.declarative import PinnedMemoryError
 from agent_bridge.orchestrator.graph import HybridAgentBridgeRunner
@@ -369,37 +370,13 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     )
     app.state.corengn = ctx
 
-    # 1. TrustedHostMiddleware: restrict Host header to loopback & testserver
-    app.add_middleware(
-        TrustedHostMiddleware,
+    configure_local_daemon_security(
+        app,
         allowed_hosts=ALLOWED_HOSTS,
+        cors_origins=LOOPBACK_CORS_ORIGINS,
+        bearer_token_env="CORENGN_AUTH_TOKEN",
+        exempt_paths=("/health",),
     )
-
-    # 2. Loopback-only CORS whitelist (never wildcard + credentials)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=LOOPBACK_CORS_ORIGINS,
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "Accept", "Last-Event-ID"],
-    )
-
-    # 3. Optional Bearer token authentication middleware (`CORENGN_AUTH_TOKEN`)
-    @app.middleware("http")
-    async def optional_bearer_auth_middleware(request: Request, call_next):
-        if request.method == "OPTIONS" or request.url.path == "/health":
-            return await call_next(request)
-        token = _extract_bearer_token(
-            request.headers.get("authorization"),
-            request.query_params.get("token"),
-        )
-        if not _verify_optional_auth(token):
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Unauthorized: valid Bearer token required."},
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return await call_next(request)
 
     app.include_router(hindsight_native_router)
 

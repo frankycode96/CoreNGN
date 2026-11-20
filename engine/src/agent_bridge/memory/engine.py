@@ -32,107 +32,24 @@ import numpy as np
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.memory.git_context import GitContextInfo, resolve_git_context
+from corengn_kernel.storage import (
+    PoolExhaustedError,
+    RemoteMountError,
+    SQLiteWALPool,
+    _REMOTE_FSTYPES,
+    _SQL_IDENTIFIER_RE,
+    _mount_table,
+    assert_local_storage,
+    detect_sqlite_vec_platform_guidance,
+    sqlite_cosine_similarity as _sqlite_cosine_similarity,
+    validate_sql_identifier,
+)
 
 logger = logging.getLogger(__name__)
 
-_SQL_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_REMOTE_FSTYPES = frozenset({"nfs", "nfs4", "smb", "cifs", "smb3", "cifssmb"})
 
-
-def validate_sql_identifier(identifier: str) -> str:
-    """Validate a SQL table or column identifier against a strict allowlist regex."""
-    if not isinstance(identifier, str) or not _SQL_IDENTIFIER_RE.match(identifier):
-        raise ValueError(f"Invalid SQL identifier: {identifier!r}")
-    return identifier
-
-
-class RemoteMountError(RuntimeError):
-    """Raised when the database path resolves onto an NFS/SMB/CIFS mount."""
-
-
-class PoolExhaustedError(TimeoutError):
-    """Raised when a pool connection cannot be acquired within the deadline."""
-
-
-def _mount_table() -> list[tuple[str, str]]:
-    entries: list[tuple[str, str]] = []
-    try:
-        with open("/proc/mounts", encoding="utf-8") as fh:
-            for line in fh:
-                parts = line.split()
-                if len(parts) >= 3:
-                    point = (
-                        parts[1]
-                        .replace("\\011", "\t")
-                        .replace("\\012", "\n")
-                        .replace("\\013", " ")
-                    )
-                    entries.append((point, parts[2]))
-    except OSError:
-        return []
-    return entries
-
-
-def assert_local_storage(path: str | Path) -> None:
-    """Assert that ``path`` is not on an NFS/SMB/CIFS mount."""
-    if str(path) == ":memory:":
-        return
-    resolved = os.path.realpath(os.path.expanduser(os.fspath(path)))
-    for mountpoint, fstype in _mount_table():
-        if fstype.lower() not in _REMOTE_FSTYPES:
-            continue
-        prefix = mountpoint.rstrip("/") + "/"
-        if resolved == mountpoint or resolved.startswith(prefix):
-            raise RemoteMountError(
-                f"Refusing to place CoreNGN database on network filesystem "
-                f"(fstype={fstype!r}, mount={mountpoint!r}): {resolved}"
-            )
-
-
-def _sqlite_cosine_similarity(blob_a: bytes | None, blob_b: bytes | None) -> float:
-    """Deterministic SQLite scalar UDF computing cosine similarity between two float32 BLOBs."""
-    if not blob_a or not blob_b or len(blob_a) != len(blob_b):
-        return 0.0
-    vec_a = np.frombuffer(blob_a, dtype="<f4")
-    vec_b = np.frombuffer(blob_b, dtype="<f4")
-    norm_a = float(np.linalg.norm(vec_a))
-    norm_b = float(np.linalg.norm(vec_b))
-    if norm_a <= 1e-12 or norm_b <= 1e-12:
-        return 0.0
-    sim = float(np.dot(vec_a, vec_b) / (norm_a * norm_b))
-    return max(-1.0, min(1.0, sim))
-
-
-def detect_sqlite_vec_platform_guidance() -> str:
-    """Return cross-platform remediation guidance if `sqlite-vec` C extension fails to load."""
-    os_name = sys.platform
-    arch = platform.machine().lower()
-    if os_name == "darwin":
-        return (
-            f"macOS ({arch}) detected: Ensure Python is built with `--enable-loadable-sqlite-extensions` "
-            "(e.g., Homebrew `brew install python@3.11`) and `pip install sqlite-vec` provides `vec0.dylib`."
-        )
-    if os_name.startswith("linux"):
-        return (
-            f"Linux ({arch}) detected: Ensure glibc >= 2.28 and `libsqlite3-0` with loadable extension support "
-            "are installed alongside `pip install sqlite-vec` (`vec0.so`)."
-        )
-    if os_name in {"win32", "cygwin"}:
-        return (
-            f"Windows ({arch}) detected: Ensure official python.org CPython >= 3.10 with `sqlite3.dll` "
-            "extension loading enabled and `pip install sqlite-vec` (`vec0.dll`)."
-        )
-    return f"Platform {os_name}/{arch}: Verify `sqlite-vec` C shared library compatibility."
-
-
-class ConnectionPool:
-    """Thread-safe LifoQueue pool of pre-opened SQLite connections sharing one database.
-
-    Each connection is created with ``check_same_thread=False``, has WAL pragmas,
-    ``busy_timeout=5000``, ``synchronous=NORMAL``, ``foreign_keys=ON``, CPU cosine UDFs,
-    and ``sqlite_vec`` loaded **once per pooled connection** upon creation.
-    Uncommitted transactions are rolled back before returning a connection to the pool.
-    """
+class ConnectionPool(SQLiteWALPool):
+    """CoreNGN SQLite WAL connection pool backed by :class:`corengn_kernel.storage.SQLiteWALPool`."""
 
     def __init__(
         self,
@@ -148,183 +65,19 @@ class ConnectionPool:
         load_sqlite_vec: bool = True,
         init_hook: Callable[[sqlite3.Connection], None] | None = None,
     ) -> None:
-        effective_max = int(size if size is not None else max_connections)
-        if effective_max < 1:
-            raise ValueError("pool size must be >= 1")
-        self._db_path = os.fspath(db_path)
-        self._size = effective_max
-        self._busy_timeout_ms = max(100, int(busy_timeout_ms))
-        self._journal_mode = validate_sql_identifier(journal_mode)
-        self._synchronous = validate_sql_identifier(synchronous)
-        self._cache_size_kb = int(cache_size_kb)
-        self._foreign_keys = bool(foreign_keys)
-        self._load_sqlite_vec = bool(load_sqlite_vec)
-        self._init_hook = init_hook
-
-        self._pool: queue.LifoQueue[sqlite3.Connection] = queue.LifoQueue(maxsize=self._size)
-        self._lock = threading.Lock()
-        self._all_connections: list[sqlite3.Connection] = []
-        self._created = 0
-        self._closed = False
-
-        self.sqlite_vec_enabled: bool = False
-        self.sqlite_vec_diagnostic: str = "uninitialized"
-        self.sqlite_vec_load_count: int = 0
-        self.connections_created: int = 0
-
-    @property
-    def max_connections(self) -> int:
-        return self._size
-
-    def _new_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(
-            self._db_path,
-            timeout=self._busy_timeout_ms / 1000.0,
-            check_same_thread=False,
+        super().__init__(
+            db_path,
+            size=size,
+            max_connections=max_connections,
+            busy_timeout_ms=busy_timeout_ms,
+            journal_mode=journal_mode,
+            synchronous=synchronous,
+            cache_size_kb=cache_size_kb,
+            foreign_keys=foreign_keys,
+            load_sqlite_vec=load_sqlite_vec,
+            init_hook=init_hook,
+            check_local_storage=False,
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms};")
-        conn.execute(f"PRAGMA journal_mode = {self._journal_mode};")
-        conn.execute(f"PRAGMA synchronous = {self._synchronous};")
-        conn.execute("PRAGMA temp_store = MEMORY;")
-        conn.execute(f"PRAGMA cache_size = {self._cache_size_kb};")
-        conn.execute(f"PRAGMA foreign_keys = {'ON' if self._foreign_keys else 'OFF'};")
-
-        conn.create_function("cosine_similarity", 2, _sqlite_cosine_similarity, deterministic=True)
-        conn.create_function("vec_cosine_similarity", 2, _sqlite_cosine_similarity, deterministic=True)
-
-        if self._load_sqlite_vec:
-            self._load_sqlite_vec_once(conn)
-
-        if self._init_hook is not None:
-            self._init_hook(conn)
-
-        with self._lock:
-            self._all_connections.append(conn)
-            self.connections_created += 1
-        return conn
-
-    def _load_sqlite_vec_once(self, conn: sqlite3.Connection) -> None:
-        if not hasattr(conn, "enable_load_extension"):
-            self.sqlite_vec_enabled = False
-            self.sqlite_vec_diagnostic = (
-                "Python sqlite3 built without enable_load_extension; using CPU float32 UDF fallback. "
-                + detect_sqlite_vec_platform_guidance()
-            )
-            return
-
-        try:
-            import sqlite_vec  # type: ignore[import-untyped]
-
-            conn.enable_load_extension(True)
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)
-            self.sqlite_vec_enabled = True
-            self.sqlite_vec_diagnostic = f"loaded ({sys.platform}/{platform.machine().lower()})"
-            with self._lock:
-                self.sqlite_vec_load_count += 1
-        except Exception as exc:  # pragma: no cover
-            self.sqlite_vec_enabled = False
-            self.sqlite_vec_diagnostic = (
-                f"fallback_udf ({exc}). {detect_sqlite_vec_platform_guidance()}"
-            )
-            logger.debug("sqlite-vec extension not loaded: %s", self.sqlite_vec_diagnostic)
-
-    def acquire(self, timeout: float = 10.0) -> sqlite3.Connection:
-        """Check out a pooled connection; blocks up to ``timeout`` seconds."""
-        try:
-            return self._pool.get_nowait()
-        except queue.Empty:
-            pass
-
-        create_new = False
-        with self._lock:
-            if self._closed:
-                self._closed = False
-            if self._created < self._size:
-                self._created += 1
-                create_new = True
-
-        if create_new:
-            try:
-                return self._new_connection()
-            except Exception:
-                with self._lock:
-                    self._created -= 1
-                raise
-
-        try:
-            return self._pool.get(timeout=max(0.01, float(timeout)))
-        except queue.Empty as exc:
-            raise PoolExhaustedError(
-                f"Could not acquire a pooled connection within {timeout}s "
-                f"(pool size={self._size})"
-            ) from exc
-
-    def release(self, conn: sqlite3.Connection) -> None:
-        """Return a connection to the pool after rolling back any uncommitted state."""
-        if conn is None:
-            return
-        try:
-            if getattr(conn, "in_transaction", False):
-                conn.rollback()
-        except Exception:
-            pass
-
-        with self._lock:
-            if self._closed:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-                return
-
-        try:
-            self._pool.put_nowait(conn)
-        except queue.Full:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    @contextmanager
-    def connection(self, timeout: float = 10.0) -> Iterator[sqlite3.Connection]:
-        """Context manager checking out a pooled connection, committing on success and rolling back on error."""
-        conn = self.acquire(timeout=timeout)
-        try:
-            yield conn
-            conn.commit()
-        except Exception:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-            raise
-        finally:
-            self.release(conn)
-
-    def close(self) -> None:
-        """Close all pooled connections cleanly."""
-        with self._lock:
-            self._closed = True
-            while not self._pool.empty():
-                try:
-                    self._pool.get_nowait()
-                except queue.Empty:
-                    break
-            conns = list(self._all_connections)
-            self._all_connections.clear()
-            self._created = 0
-
-        for conn in conns:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    def close_all(self) -> None:
-        """Alias for :meth:`close` for backward compatibility."""
-        self.close()
 
 SCHEMA_VERSION = 3
 
