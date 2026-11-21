@@ -369,6 +369,7 @@ class CoreNGNServerContext:
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
         include_code_context: bool = False,
+        code_context_repo: Optional[str] = None,
     ) -> OmpRecallResponse:
         """Hybrid recall mapped onto OMP Mental Models with a strict < 300 token ceiling."""
         started = time.perf_counter()
@@ -522,8 +523,10 @@ class CoreNGNServerContext:
             try:
                 code_context = self.graph_service.resolve_code_context(
                     [(int(item["id"]), str(item["tier"])) for item in all_items],
+                    repo_hint=code_context_repo or target_repo,
                     query=query,
                     limit=20,
+                    allow_fts_fallback=False,
                 )
             except Exception:
                 code_context = []
@@ -796,7 +799,15 @@ class CoreNGNServerContext:
         self.record_operation()
         if record_id > 0 and self.graph_service is not None:
             try:
-                self.graph_service.link_memory_text(int(record_id), tier, cleaned_text or raw_text)
+                link_source = cleaned_text or raw_text
+                if tier == "declarative":
+                    val_str = str(request.value) if request.value is not None else ""
+                    if val_str and val_str not in link_source:
+                        link_source = f"{request.key or ''} {val_str} {link_source}".strip()
+                if link_source:
+                    self.graph_service.link_memory_text(
+                        int(record_id), tier, link_source, repo_hint=target_repo
+                    )
             except Exception:
                 pass
         # -- 6. Emit live memory_transaction event on the tracer bus ---------

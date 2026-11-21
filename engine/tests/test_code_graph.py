@@ -120,6 +120,66 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
         recall_data = recall_res.json()
         assert recall_data["estimated_tokens"] < 300
         assert 1 <= len(recall_data["code_context"]) <= 20
+        assert all("linked_episode_id" in node for node in recall_data["code_context"])
+
+        # Native Hindsight bank retain + recall returns direct code links (<=5) only when include_code_context=True
+        bank_retain = client.post(
+            "/v1/default/banks/omp/memories",
+            json={
+                "items": [
+                    {
+                        "content": "Architecture note: BackendManager in src/backend.py delegates persistence to SQLiteWALPool.",
+                        "context": "architecture",
+                    }
+                ]
+            },
+        )
+        assert bank_retain.status_code == 200
+
+        bank_with_cc = client.post(
+            "/v1/default/banks/omp/recall",
+            json={
+                "query": "SQLiteWALPool",
+                "include_code_context": True,
+                "repo_identifier": repo.name,
+            },
+        )
+        assert bank_with_cc.status_code == 200
+        bank_cc_data = bank_with_cc.json()
+        assert len(bank_cc_data.get("memories", [])) >= 1
+        assert 1 <= len(bank_cc_data.get("code_context", [])) <= 5
+        assert all("linked_episode_id" in node for node in bank_cc_data["code_context"])
+
+        bank_no_cc = client.post(
+            "/v1/default/banks/omp/recall",
+            json={"query": "SQLiteWALPool", "include_code_context": False},
+        )
+        assert bank_no_cc.status_code == 200
+        assert "code_context" not in bank_no_cc.json()
+
+        # Non-code memory without direct links must NOT trigger FTS noise even when query mentions a symbol
+        client.post(
+            "/v1/default/banks/prefs_only/memories",
+            json={
+                "items": [
+                    {
+                        "content": "Preference: user prefers concise Italian responses.",
+                        "context": "preferences",
+                    }
+                ]
+            },
+        )
+        non_code_recall = client.post(
+            "/v1/default/banks/prefs_only/recall",
+            json={
+                "query": "SQLiteWALPool concise Italian responses",
+                "include_code_context": True,
+                "repo_identifier": repo.name,
+            },
+        )
+        assert non_code_recall.status_code == 200
+        assert len(non_code_recall.json().get("memories", [])) >= 1
+        assert non_code_recall.json().get("code_context", []) == []
 
         # 5. Delete repo graph cleanly & verify purge endpoint
         del_res = client.delete("/graph/repo", params={"repo": scope})

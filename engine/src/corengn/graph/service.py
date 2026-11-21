@@ -635,18 +635,48 @@ class CodeGraphService:
             "edges_count": int(counts[1]) if counts else 0,
         }
 
-    def link_memory_text(self, record_id: int, tier: str, text: str) -> int:
+    def resolve_scope_by_hint(self, repo_hint: str | None) -> str | None:
+        """Best-effort resolution of a repo name, path, or scope ID to an indexed ``scope``."""
+        cleaned = (repo_hint or "").strip()
+        if not cleaned or cleaned.lower() in {"omp", "global", "default", "workspace:default"}:
+            return None
+        with self.pool.connection() as conn:
+            rows = conn.execute("SELECT scope, root FROM kg_scopes").fetchall()
+        norm_hint = cleaned.lower()
+        real_hint = os.path.realpath(os.path.expanduser(cleaned)) if ("/" in cleaned or cleaned.startswith("~")) else ""
+        for row in rows:
+            sc, root = str(row[0]), str(row[1])
+            if sc.lower() == norm_hint or (real_hint and root == real_hint):
+                return sc
+            if os.path.basename(root.rstrip("/\\")).lower() == norm_hint:
+                return sc
+        return None
+
+    def link_memory_text(
+        self, record_id: int, tier: str, text: str, *, repo_hint: str | None = None
+    ) -> int:
         if not text or record_id <= 0:
             return 0
+        scope = self.resolve_scope_by_hint(repo_hint)
         with self.pool.connection() as conn:
-            return link_memory_record(conn, record_id, tier, text)
+            return link_memory_record(conn, record_id, tier, text, scope=scope)
 
     def resolve_code_context(
         self,
         records: Sequence[tuple[int, str]],
         *,
+        repo_hint: str | None = None,
         query: str = "",
         limit: int = 20,
+        allow_fts_fallback: bool = False,
     ) -> list[dict[str, Any]]:
+        scope = self.resolve_scope_by_hint(repo_hint)
         with self.pool.connection() as conn:
-            return resolve_linked_nodes(conn, records, query=query, limit=limit)
+            return resolve_linked_nodes(
+                conn,
+                records,
+                scope=scope,
+                query=query,
+                limit=limit,
+                allow_fts_fallback=allow_fts_fallback,
+            )

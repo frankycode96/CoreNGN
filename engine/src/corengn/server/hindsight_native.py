@@ -801,12 +801,22 @@ async def recall_memories(
                 mm_filter = OmpMentalModelType.PROJECT_DECISIONS
                 break
 
+    raw_icc = body.get("include_code_context", False)
+    include_code_context = (
+        raw_icc
+        if isinstance(raw_icc, bool)
+        else str(raw_icc).strip().lower() in {"1", "true", "yes"}
+    )
+    repo_hint = str(body.get("repo_identifier") or body.get("repo_hint") or "").strip() or None
+
     resp = ctx.recall(
         query=query,
         repo_identifier=bank_id,
         mental_model_filter=mm_filter,
         max_tokens=max_tokens,
         limit=limit,
+        include_code_context=include_code_context,
+        code_context_repo=repo_hint,
     )
 
     if not resp.items and not resp.context_payload and bank_id != ctx.engine.git_context.repo_identifier:
@@ -816,6 +826,8 @@ async def recall_memories(
             mental_model_filter=mm_filter,
             max_tokens=max_tokens,
             limit=limit,
+            include_code_context=include_code_context,
+            code_context_repo=repo_hint,
         )
         if resp_fallback.items:
             resp = resp_fallback
@@ -852,13 +864,16 @@ async def recall_memories(
             }
         )
 
-    return {
+    payload_out: dict[str, Any] = {
         "results": results,
         "memories": results,
         "total": len(results),
         "query": query,
         "bank_id": bank_id,
     }
+    if include_code_context:
+        payload_out["code_context"] = list(resp.code_context[:5])
+    return payload_out
 
 
 @router.get("/{bank_id}/memories/list")

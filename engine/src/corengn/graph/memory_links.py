@@ -162,10 +162,12 @@ def resolve_linked_nodes(
     conn: sqlite3.Connection,
     records: Sequence[tuple[int, str]],
     *,
+    scope: str | None = None,
     query: str = "",
     limit: int = 20,
+    allow_fts_fallback: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return linked graph nodes for recalled records, strictly capped at ``min(limit, 20)``."""
+    """Return direct graph links for recalled records (optionally scoped to one repo), capped at ``min(limit, 20)``."""
     ensure_memory_links_schema(conn)
     cap = max(1, min(int(limit), 20))
     results: list[dict[str, Any]] = []
@@ -177,13 +179,18 @@ def resolve_linked_nodes(
         for ep_id, tier in records:
             pair_params.extend([int(ep_id), str(tier)])
 
+        scope_clause = ""
+        if scope:
+            scope_clause = " AND l.scope = ?"
+            pair_params.append(scope)
+
         rows = conn.execute(
             f"""
             SELECT n.scope, n.node_id, n.label, n.kind, n.source_key, n.location, n.attrs_json,
                    l.episode_id, l.tier
             FROM kg_memory_links l
             JOIN kg_nodes n ON n.scope = l.scope AND n.node_id = l.node_id
-            WHERE {pair_clauses}
+            WHERE ({pair_clauses}){scope_clause}
             ORDER BY l.linked_at DESC, n.label ASC
             LIMIT ?;
             """,
@@ -209,17 +216,19 @@ def resolve_linked_nodes(
             if len(results) >= cap:
                 return results
 
-    if len(results) < cap and query.strip():
+    if allow_fts_fallback and len(results) < cap and query.strip():
         tokens = [t for t in re.findall(r"[A-Za-z0-9_]+", query) if len(t) >= 2]
         if tokens:
             fts_expr = " OR ".join(f'"{t}"*' for t in dict.fromkeys(tokens[:6]))
+            fts_scope_clause = " AND scope = ?" if scope else ""
+            fts_params: list[Any] = [fts_expr, *([scope] if scope else []), cap, cap]
             try:
                 rows = conn.execute(
-                    """
+                    f"""
                     WITH hits AS (
                         SELECT scope, node_id, bm25(kg_nodes_fts) AS rank
                         FROM kg_nodes_fts
-                        WHERE kg_nodes_fts MATCH ?
+                        WHERE kg_nodes_fts MATCH ?{fts_scope_clause}
                         ORDER BY rank
                         LIMIT ?
                     )
@@ -229,7 +238,7 @@ def resolve_linked_nodes(
                     ORDER BY h.rank ASC, n.label ASC
                     LIMIT ?;
                     """,
-                    (fts_expr, cap, cap),
+                    fts_params,
                 ).fetchall()
             except sqlite3.OperationalError:
                 rows = []
