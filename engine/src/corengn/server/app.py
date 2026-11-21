@@ -50,6 +50,7 @@ from corengn.api.schemas import (
     TimeTravelInterceptRequest,
     TimeTravelResumeRequest,
 )
+from corengn.graph import CodeGraphService, build_graph_router
 from corengn.server.hindsight_adapter import (
     CoreNGNServerContext,
     MENTAL_MODEL_TO_CATEGORY,
@@ -353,6 +354,8 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     """Build the CoreNGN Exobrain daemon app bound to one local WAL database."""
     ctx = CoreNGNServerContext(db_path=db_path, repo_root=repo_root)
     ensure_hindsight_tables(ctx.engine)
+    graph_service = CodeGraphService(db_path=db_path, bus=ctx.bus)
+    ctx.graph_service = graph_service
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -369,6 +372,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         lifespan=lifespan,
     )
     app.state.corengn = ctx
+    app.state.graph_service = graph_service
 
     configure_local_daemon_security(
         app,
@@ -379,6 +383,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     )
 
     app.include_router(hindsight_native_router)
+    app.include_router(build_graph_router(graph_service))
 
     # ------------------------------------------------------------------
     # Health & models
@@ -449,6 +454,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         mental_model: Optional[str] = None,
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
+        include_code_context: bool = False,
     ) -> Any:
         """Hindsight-compatible recall (query parameters) with < 300 token ceiling."""
         effective_query = query or q or ""
@@ -468,6 +474,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             mental_model_filter=mental_model,
             max_tokens=ceiling,
             limit=int(limit),
+            include_code_context=bool(include_code_context),
         )
 
     @app.post("/recall", response_model=OmpRecallResponse)
@@ -489,6 +496,8 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             )
         max_tokens = int(merged.get("max_tokens", RECALL_TOKEN_CEILING))
         limit = int(merged.get("limit", 10))
+        raw_icc = merged.get("include_code_context", False)
+        include_cc = raw_icc if isinstance(raw_icc, bool) else str(raw_icc).strip().lower() in {"1", "true", "yes"}
         return await asyncio.to_thread(
             ctx.recall,
             query=effective_query,
@@ -497,6 +506,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             mental_model_filter=merged.get("mental_model"),
             max_tokens=min(max_tokens, RECALL_TOKEN_CEILING),
             limit=max(1, limit),
+            include_code_context=include_cc,
         )
 
     @app.post("/retain", response_model=OmpRetainResponse)

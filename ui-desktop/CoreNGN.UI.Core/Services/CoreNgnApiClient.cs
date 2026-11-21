@@ -250,6 +250,66 @@ public sealed class CoreNgnApiClient : ICoreNgnApiClient, IDisposable, IAsyncDis
         PostAsync(CoreNgnJsonContext.Default.ActionResponse, "/pipeline/resume", request, CoreNgnJsonContext.Default.ResumeRequest, cancellationToken);
 
     // ------------------------------------------------------------------
+    // Code Graph
+    // ------------------------------------------------------------------
+
+    public Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default) =>
+        GetAsync(CoreNgnJsonContext.Default.GraphStatusResponse, "/graph/status", cancellationToken);
+
+    public Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync(CoreNgnJsonContext.Default.GraphIndexResponse, "/graph/index", request, CoreNgnJsonContext.Default.GraphIndexRequest, cancellationToken);
+
+    public Task<GraphSearchResponse> SearchGraphAsync(string? repo, string query, int limit = 30, CancellationToken cancellationToken = default)
+    {
+        var qs = BuildQuery(new Dictionary<string, string?>
+        {
+            ["repo"] = repo,
+            ["q"] = query,
+            ["limit"] = limit.ToString(),
+        });
+        return GetAsync(CoreNgnJsonContext.Default.GraphSearchResponse, $"/graph/search{qs}", cancellationToken);
+    }
+
+    public Task<GraphNeighborsResponse> GetGraphNeighborsAsync(string? repo, string node, int depth = 1, string direction = "both", int limit = 200, CancellationToken cancellationToken = default)
+    {
+        var qs = BuildQuery(new Dictionary<string, string?>
+        {
+            ["repo"] = repo,
+            ["node"] = node,
+            ["depth"] = depth.ToString(),
+            ["direction"] = direction,
+            ["limit"] = limit.ToString(),
+        });
+        return GetAsync(CoreNgnJsonContext.Default.GraphNeighborsResponse, $"/graph/neighbors{qs}", cancellationToken);
+    }
+
+    public Task<GraphPathResponse> FindGraphPathAsync(string? repo, string fromNode, string toNode, int maxDepth = 6, CancellationToken cancellationToken = default)
+    {
+        var qs = BuildQuery(new Dictionary<string, string?>
+        {
+            ["repo"] = repo,
+            ["from"] = fromNode,
+            ["to"] = toNode,
+            ["max_depth"] = maxDepth.ToString(),
+        });
+        return GetAsync(CoreNgnJsonContext.Default.GraphPathResponse, $"/graph/path{qs}", cancellationToken);
+    }
+
+    public Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default)
+    {
+        var qs = BuildQuery(new Dictionary<string, string?>
+        {
+            ["repo"] = repo,
+            ["node"] = node,
+            ["depth"] = depth.ToString(),
+        });
+        return GetAsync(CoreNgnJsonContext.Default.GraphImpactResponse, $"/graph/impact{qs}", cancellationToken);
+    }
+
+    public Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default) =>
+        PostAsync(CoreNgnJsonContext.Default.GraphExportHtmlResponse, "/graph/export-html", new GraphExportHtmlRequest { Repo = repo }, CoreNgnJsonContext.Default.GraphExportHtmlRequest, cancellationToken);
+
+    // ------------------------------------------------------------------
     // Live streams (SSE + WebSocket) with automatic reconnection
     // ------------------------------------------------------------------
 

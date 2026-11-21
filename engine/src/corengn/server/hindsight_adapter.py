@@ -162,6 +162,7 @@ class CoreNGNServerContext:
         self.mapper = OmpMentalModelMapper()
 
         self.bus = TracerEventBus()
+        self.graph_service: Any | None = None
         self.started_at = time.monotonic()
         self.active_sessions: dict[str, dict[str, Any]] = {}
         self.completed_sessions: Deque[dict[str, Any]] = deque(maxlen=50)
@@ -181,7 +182,12 @@ class CoreNGNServerContext:
     # -- lifecycle -----------------------------------------------------------
 
     def close(self) -> None:
-        """Close the engine connection pool cleanly (idempotent)."""
+        """Close the engine connection pool and optional graph service cleanly (idempotent)."""
+        if self.graph_service is not None:
+            try:
+                self.graph_service.close()
+            except Exception:
+                pass
         try:
             self.engine.close()
         except Exception:
@@ -362,6 +368,7 @@ class CoreNGNServerContext:
         mental_model_filter: Optional[OmpMentalModelType | str] = None,
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
+        include_code_context: bool = False,
     ) -> OmpRecallResponse:
         """Hybrid recall mapped onto OMP Mental Models with a strict < 300 token ceiling."""
         started = time.perf_counter()
@@ -510,6 +517,17 @@ class CoreNGNServerContext:
             },
         )
 
+        code_context: list[dict[str, Any]] = []
+        if include_code_context and self.graph_service is not None:
+            try:
+                code_context = self.graph_service.resolve_code_context(
+                    [(int(item["id"]), str(item["tier"])) for item in all_items],
+                    query=query,
+                    limit=20,
+                )
+            except Exception:
+                code_context = []
+
         return OmpRecallResponse(
             query=query,
             repo_identifier=target_repo,
@@ -523,6 +541,7 @@ class CoreNGNServerContext:
                 for k, v in mental_models_map.items()
             },
             items=[self._to_recalled_item(i) for i in all_items],
+            code_context=code_context,
             truncated=bool(truncated),
             latency_ms=round(latency_ms, 3),
         )
@@ -775,6 +794,11 @@ class CoreNGNServerContext:
             tier = "episodic"
 
         self.record_operation()
+        if record_id > 0 and self.graph_service is not None:
+            try:
+                self.graph_service.link_memory_text(int(record_id), tier, cleaned_text or raw_text)
+            except Exception:
+                pass
         # -- 6. Emit live memory_transaction event on the tracer bus ---------
         self.bus.publish_sync(
             event_type="memory_transaction",

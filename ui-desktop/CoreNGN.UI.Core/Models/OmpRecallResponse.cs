@@ -45,6 +45,9 @@ public sealed record OmpRecallResponse
     /// <summary>Flat list of all recalled items.</summary>
     public List<OmpRecalledItem> Items { get; init; } = [];
 
+    /// <summary>Optional Code Graph symbols linked to recalled memories.</summary>
+    public List<GraphNodeDto> CodeContext { get; init; } = [];
+
     public bool Truncated { get; init; }
 
     public double LatencyMs { get; init; }

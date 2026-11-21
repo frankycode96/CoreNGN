@@ -195,6 +195,48 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
 
     public Task SendCommandAsync(WsCommand command, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+    // ------------------------------------------------------------------
+    // Code Graph stubs
+    // ------------------------------------------------------------------
+
+    public GraphStatusResponse GraphStatusStub { get; set; } = new();
+    public GraphSearchResponse GraphSearchStub { get; set; } = new();
+    public GraphNeighborsResponse GraphNeighborsStub { get; set; } = new();
+    public GraphPathResponse GraphPathStub { get; set; } = new();
+    public GraphImpactResponse GraphImpactStub { get; set; } = new();
+    public GraphExportHtmlResponse GraphExportHtmlStub { get; set; } = new() { Scope = "demo", Path = "/tmp/graph_demo.html", NodesCount = 2, EdgesCount = 1 };
+    public GraphIndexRequest? LastGraphIndexRequest { get; private set; }
+
+    public Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphStatusStub);
+
+    public Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default)
+    {
+        LastGraphIndexRequest = request;
+        return Task.FromResult(new GraphIndexResponse
+        {
+            JobId = "job-test-1",
+            Scope = "demo",
+            RepoPath = request.RepoPath,
+            Status = "queued",
+        });
+    }
+
+    public Task<GraphSearchResponse> SearchGraphAsync(string? repo, string query, int limit = 30, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphSearchStub);
+
+    public Task<GraphNeighborsResponse> GetGraphNeighborsAsync(string? repo, string node, int depth = 1, string direction = "both", int limit = 200, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphNeighborsStub);
+
+    public Task<GraphPathResponse> FindGraphPathAsync(string? repo, string fromNode, string toNode, int maxDepth = 6, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphPathStub);
+
+    public Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphImpactStub);
+
+    public Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphExportHtmlStub);
+
     ValueTask IAsyncDisposable.DisposeAsync() => ValueTask.CompletedTask;
 
     private static async IAsyncEnumerable<T> EmptyAsync<T>()

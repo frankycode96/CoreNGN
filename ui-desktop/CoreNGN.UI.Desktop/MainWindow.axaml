@@ -18,6 +18,8 @@
     <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateToCommand}" CommandParameter="2" />
     <KeyBinding Gesture="Ctrl+Oem4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
     <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
+    <KeyBinding Gesture="Ctrl+Oem5" Command="{Binding NavigateToCommand}" CommandParameter="4" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateToCommand}" CommandParameter="4" />
     <KeyBinding Gesture="Ctrl+P" Command="{Binding MemoryVault.PinCommand}" />
   </Window.KeyBindings>
 
@@ -75,6 +77,9 @@
       </TabItem>
       <TabItem Header="Recall">
         <views:RecallView DataContext="{Binding Recall}" />
+      </TabItem>
+      <TabItem Header="Code Graph">
+        <views:GraphExplorerView DataContext="{Binding CodeGraph}" />
       </TabItem>
     </TabControl>
   </DockPanel>

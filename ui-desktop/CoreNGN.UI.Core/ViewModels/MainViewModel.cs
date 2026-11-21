@@ -13,6 +13,7 @@ public enum MainTab
     MemoryVault,
     RuntimeDoctor,
     Recall,
+    CodeGraph,
 }
 
 /// <summary>
@@ -34,6 +35,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public MemoryVaultViewModel MemoryVault { get; }
     public RuntimeDoctorViewModel Doctor { get; }
     public RecallViewModel Recall { get; }
+    public GraphExplorerViewModel CodeGraph { get; }
 
     // ------------------------------------------------------------------
     // Navigation
@@ -112,6 +114,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         MemoryVault = new MemoryVaultViewModel(client);
         Doctor = new RuntimeDoctorViewModel(client, llmBaseUrl, _dispatcher);
         Recall = new RecallViewModel(client);
+        CodeGraph = new GraphExplorerViewModel(client);
 
         NavigateToCommand = new RelayCommand<string?>(NavigateTo);
         DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
@@ -230,7 +233,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             await foreach (var evt in _client.TracerStream(cancellationToken).ConfigureAwait(false))
-                _dispatcher.Post(() => Tracer.ApplyEvent(evt));
+                _dispatcher.Post(() =>
+                {
+                    Tracer.ApplyEvent(evt);
+                    CodeGraph.ApplyEvent(evt);
+                });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

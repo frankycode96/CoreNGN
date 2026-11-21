@@ -103,6 +103,24 @@ public interface ICoreNgnApiClient : IAsyncDisposable
 
     /// <summary>Sends a client command over the tracer WebSocket (ping / intercept / resume).</summary>
     Task SendCommandAsync(WsCommand command, CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // Code Graph
+    // ------------------------------------------------------------------
+
+    Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default);
+
+    Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default);
+
+    Task<GraphSearchResponse> SearchGraphAsync(string? repo, string query, int limit = 30, CancellationToken cancellationToken = default);
+
+    Task<GraphNeighborsResponse> GetGraphNeighborsAsync(string? repo, string node, int depth = 1, string direction = "both", int limit = 200, CancellationToken cancellationToken = default);
+
+    Task<GraphPathResponse> FindGraphPathAsync(string? repo, string fromNode, string toNode, int maxDepth = 6, CancellationToken cancellationToken = default);
+
+    Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default);
+
+    Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Raised when an HTTP call returns a non-2xx status.</summary>
