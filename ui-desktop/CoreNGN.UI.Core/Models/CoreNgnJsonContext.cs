@@ -70,4 +70,6 @@ namespace CoreNGN.UI.Core.Models;
 [JsonSerializable(typeof(GraphContextResponse))]
 [JsonSerializable(typeof(GraphExportHtmlRequest))]
 [JsonSerializable(typeof(GraphExportHtmlResponse))]
+[JsonSerializable(typeof(GraphDeleteResponse))]
+[JsonSerializable(typeof(GraphPurgeResponse))]
 public partial class CoreNgnJsonContext : JsonSerializerContext { }

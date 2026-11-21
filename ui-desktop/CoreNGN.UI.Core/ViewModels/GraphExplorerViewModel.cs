@@ -70,7 +70,18 @@ public partial class GraphExplorerViewModel : ObservableObject
     private string? _lastHtmlPath;
 
     [ObservableProperty]
-    private string _statusMessage = "Load status or index a repository under ~/Progetti.";
+    [NotifyPropertyChangedFor(nameof(DeleteButtonLabel))]
+    private bool _confirmNextDelete;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PurgeButtonLabel))]
+    private bool _confirmNextPurge;
+
+    public string DeleteButtonLabel => ConfirmNextDelete ? "⚠ Confirm Delete" : "🗑 Delete Graph";
+    public string PurgeButtonLabel => ConfirmNextPurge ? "⚠ Confirm Purge All" : "🧹 Purge All";
+
+    [ObservableProperty]
+    private string _statusMessage = "Select a folder under ~/Progetti and click Index Repo.";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
@@ -84,6 +95,8 @@ public partial class GraphExplorerViewModel : ObservableObject
     public IAsyncRelayCommand LoadNodeDetailsCommand { get; }
     public IAsyncRelayCommand FindPathCommand { get; }
     public IAsyncRelayCommand OpenInteractiveGraphCommand { get; }
+    public IAsyncRelayCommand DeleteRepoCommand { get; }
+    public IAsyncRelayCommand PurgeAllCommand { get; }
     public IRelayCommand DismissErrorCommand { get; }
 
     public GraphExplorerViewModel(ICoreNgnApiClient client)
@@ -96,6 +109,8 @@ public partial class GraphExplorerViewModel : ObservableObject
         LoadNodeDetailsCommand = new AsyncRelayCommand(LoadNodeDetailsAsync);
         FindPathCommand = new AsyncRelayCommand(FindPathAsync);
         OpenInteractiveGraphCommand = new AsyncRelayCommand(OpenInteractiveGraphAsync);
+        DeleteRepoCommand = new AsyncRelayCommand(DeleteRepoAsync);
+        PurgeAllCommand = new AsyncRelayCommand(PurgeAllAsync);
         DismissErrorCommand = new RelayCommand(() =>
         {
             ErrorMessage = null;
@@ -116,8 +131,19 @@ public partial class GraphExplorerViewModel : ObservableObject
 
     partial void OnSelectedRepoChanged(GraphRepoSummaryDto? value)
     {
+        ConfirmNextDelete = false;
+        ConfirmNextPurge = false;
         if (value is not null && !string.IsNullOrWhiteSpace(value.Root))
             RepoPathInput = value.Root;
+    }
+
+    public void SetSelectedFolderPath(string folderPath)
+    {
+        if (!string.IsNullOrWhiteSpace(folderPath))
+        {
+            RepoPathInput = folderPath.Trim();
+            StatusMessage = $"Selected folder: {RepoPathInput}";
+        }
     }
 
     public async Task LoadStatusAsync(CancellationToken cancellationToken = default)
@@ -285,6 +311,79 @@ public partial class GraphExplorerViewModel : ObservableObject
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             ErrorMessage = $"HTML export failed: {ex.Message}";
+            State = GraphLoadState.Error;
+        }
+    }
+
+    private void ClearDisplayedGraphData()
+    {
+        SearchResults.Clear();
+        SelectedNode = null;
+        UsesNodes.Clear();
+        UsedByNodes.Clear();
+        ImpactNodes.Clear();
+        PathSteps.Clear();
+        PathSummary = "";
+        LastHtmlPath = null;
+    }
+
+    public async Task DeleteRepoAsync(CancellationToken cancellationToken = default)
+    {
+        var target = SelectedRepo?.Scope ?? (string.IsNullOrWhiteSpace(RepoPathInput) ? null : RepoPathInput.Trim());
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            ErrorMessage = "Select a repository graph to delete.";
+            return;
+        }
+
+        if (!ConfirmNextDelete)
+        {
+            ConfirmNextDelete = true;
+            ConfirmNextPurge = false;
+            StatusMessage = $"Click 'Confirm Delete' again to remove graph & cache for '{SelectedRepo?.DisplayName ?? target}'.";
+            return;
+        }
+
+        ConfirmNextDelete = false;
+        State = GraphLoadState.Loading;
+        ErrorMessage = null;
+        try
+        {
+            var resp = await _client.DeleteGraphRepoAsync(target, cancellationToken).ConfigureAwait(false);
+            ClearDisplayedGraphData();
+            await LoadStatusAsync(cancellationToken).ConfigureAwait(false);
+            StatusMessage = $"Deleted graph '{resp.Scope}' (cache purged={resp.CachePurged}).";
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            ErrorMessage = $"Delete failed: {ex.Message}";
+            State = GraphLoadState.Error;
+        }
+    }
+
+    public async Task PurgeAllAsync(CancellationToken cancellationToken = default)
+    {
+        if (!ConfirmNextPurge)
+        {
+            ConfirmNextPurge = true;
+            ConfirmNextDelete = false;
+            StatusMessage = "Click 'Confirm Purge All' again to erase ALL code graphs, disk caches, and HTML exports.";
+            return;
+        }
+
+        ConfirmNextPurge = false;
+        State = GraphLoadState.Loading;
+        ErrorMessage = null;
+        try
+        {
+            var resp = await _client.PurgeAllGraphsAsync(cancellationToken).ConfigureAwait(false);
+            ClearDisplayedGraphData();
+            await LoadStatusAsync(cancellationToken).ConfigureAwait(false);
+            StatusMessage = $"Purged {resp.DeletedRepos} graph(s) and disk cache.";
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            ErrorMessage = $"Purge failed: {ex.Message}";
             State = GraphLoadState.Error;
         }
     }

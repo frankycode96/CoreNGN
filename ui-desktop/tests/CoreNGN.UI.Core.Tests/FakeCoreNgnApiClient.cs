@@ -237,6 +237,24 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default) =>
         Task.FromResult(GraphExportHtmlStub);
 
+    public string? LastDeletedGraphRepo { get; private set; }
+    public bool PurgeAllGraphsCalled { get; private set; }
+
+    public Task<GraphDeleteResponse> DeleteGraphRepoAsync(string repo, CancellationToken cancellationToken = default)
+    {
+        LastDeletedGraphRepo = repo;
+        GraphStatusStub.Repos.RemoveAll(r => r.Scope == repo || r.Root == repo);
+        return Task.FromResult(new GraphDeleteResponse { Deleted = true, Scope = repo, CachePurged = true });
+    }
+
+    public Task<GraphPurgeResponse> PurgeAllGraphsAsync(CancellationToken cancellationToken = default)
+    {
+        PurgeAllGraphsCalled = true;
+        var scopes = GraphStatusStub.Repos.Select(r => r.Scope).ToList();
+        GraphStatusStub.Repos.Clear();
+        return Task.FromResult(new GraphPurgeResponse { DeletedRepos = scopes.Count, Scopes = scopes, CachePurged = true });
+    }
+
     ValueTask IAsyncDisposable.DisposeAsync() => ValueTask.CompletedTask;
 
     private static async IAsyncEnumerable<T> EmptyAsync<T>()

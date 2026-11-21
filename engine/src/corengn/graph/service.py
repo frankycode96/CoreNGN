@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import subprocess
 import threading
 import uuid
@@ -571,7 +572,48 @@ class CodeGraphService:
             cur = conn.execute("DELETE FROM kg_scopes WHERE scope = ?", (scope,))
             deleted = (cur.rowcount or 0) > 0
             conn.commit()
-        return {"deleted": bool(deleted), "scope": scope}
+        cache_dir = self._cache_base / scope
+        html_file = self._html_base / f"graph_{scope}.html"
+        cache_purged = False
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+            cache_purged = True
+        if html_file.exists():
+            html_file.unlink(missing_ok=True)
+            cache_purged = True
+        return {"deleted": bool(deleted), "scope": scope, "cache_purged": cache_purged}
+
+    def purge_all(self) -> dict[str, Any]:
+        """Remove all indexed scopes, memory links, disk caches, HTML exports, and VACUUM graph.db."""
+        with self.pool.connection() as conn:
+            scopes = [str(r[0]) for r in conn.execute("SELECT scope FROM kg_scopes").fetchall()]
+            for sc in scopes:
+                drop_scope(conn, sc)
+            conn.execute("DELETE FROM kg_nodes_fts")
+            conn.execute("DELETE FROM kg_edges")
+            conn.execute("DELETE FROM kg_nodes")
+            conn.execute("DELETE FROM kg_sources")
+            conn.execute("DELETE FROM kg_memory_links")
+            conn.execute("DELETE FROM kg_scopes")
+            conn.commit()
+            if self.db_path != ":memory:":
+                conn.execute("VACUUM")
+
+        cache_purged = False
+        for target_dir in (self._cache_base, self._html_base):
+            if target_dir.exists():
+                for child in list(target_dir.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                    cache_purged = True
+
+        return {
+            "deleted_repos": len(scopes),
+            "scopes": scopes,
+            "cache_purged": cache_purged,
+        }
 
     def export_html(self, repo: str | None) -> dict[str, Any]:
         scope = self.resolve_scope(repo)

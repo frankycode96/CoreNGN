@@ -181,4 +181,12 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
             logger.exception("Unexpected error in DELETE /graph/repo")
             raise HTTPException(status_code=500, detail="Failed to delete repository graph.") from exc
 
+    @router.post("/purge")
+    async def graph_purge_all() -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(graph_service.purge_all)
+        except Exception as exc:
+            logger.exception("Unexpected error in POST /graph/purge")
+            raise HTTPException(status_code=500, detail="Failed to purge code graphs.") from exc
+
     return router

@@ -121,6 +121,10 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default);
 
     Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default);
+
+    Task<GraphDeleteResponse> DeleteGraphRepoAsync(string repo, CancellationToken cancellationToken = default);
+
+    Task<GraphPurgeResponse> PurgeAllGraphsAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Raised when an HTTP call returns a non-2xx status.</summary>

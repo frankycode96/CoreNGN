@@ -309,6 +309,19 @@ public sealed class CoreNgnApiClient : ICoreNgnApiClient, IDisposable, IAsyncDis
     public Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default) =>
         PostAsync(CoreNgnJsonContext.Default.GraphExportHtmlResponse, "/graph/export-html", new GraphExportHtmlRequest { Repo = repo }, CoreNgnJsonContext.Default.GraphExportHtmlRequest, cancellationToken);
 
+    public async Task<GraphDeleteResponse> DeleteGraphRepoAsync(string repo, CancellationToken cancellationToken = default)
+    {
+        var qs = BuildQuery(new Dictionary<string, string?> { ["repo"] = repo });
+        using var response = await _http.DeleteAsync(new Uri(BaseUri, $"/graph/repo{qs}"), cancellationToken).ConfigureAwait(false);
+        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.GraphDeleteResponse, response, cancellationToken).ConfigureAwait(false))!;
+    }
+
+    public async Task<GraphPurgeResponse> PurgeAllGraphsAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsync(new Uri(BaseUri, "/graph/purge"), content: null, cancellationToken).ConfigureAwait(false);
+        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.GraphPurgeResponse, response, cancellationToken).ConfigureAwait(false))!;
+    }
+
     // ------------------------------------------------------------------
     // Live streams (SSE + WebSocket) with automatic reconnection
     // ------------------------------------------------------------------

@@ -91,4 +91,45 @@ public class GraphExplorerViewModelTests
         Assert.Equal("/tmp/graph_demo.html", vm.LastHtmlPath);
         Assert.Equal("/tmp/graph_demo.html", exported);
     }
+
+    [Fact]
+    public async Task DeleteAndPurge_RequireTwoStepConfirmationAndClearDisplayedGraph()
+    {
+        var fake = new FakeCoreNgnApiClient
+        {
+            GraphStatusStub = new GraphStatusResponse
+            {
+                Repos =
+                [
+                    new GraphRepoSummaryDto { Scope = "s1", Root = "/home/franco/Progetti/CoreNGN", NodesCount = 10, EdgesCount = 20 },
+                    new GraphRepoSummaryDto { Scope = "s2", Root = "/home/franco/Progetti/asCoreNGN", NodesCount = 5, EdgesCount = 8 },
+                ],
+            },
+        };
+        var vm = new GraphExplorerViewModel(fake);
+        await vm.LoadStatusAsync();
+        Assert.Equal(2, vm.IndexedRepos.Count);
+
+        // First click arms delete without calling API
+        await vm.DeleteRepoAsync();
+        Assert.True(vm.ConfirmNextDelete);
+        Assert.Null(fake.LastDeletedGraphRepo);
+
+        // Second click deletes s1 and refreshes status
+        await vm.DeleteRepoAsync();
+        Assert.False(vm.ConfirmNextDelete);
+        Assert.Equal("s1", fake.LastDeletedGraphRepo);
+        Assert.Single(vm.IndexedRepos);
+
+        // First click arms purge, second click purges all remaining
+        await vm.PurgeAllAsync();
+        Assert.True(vm.ConfirmNextPurge);
+        Assert.False(fake.PurgeAllGraphsCalled);
+
+        await vm.PurgeAllAsync();
+        Assert.False(vm.ConfirmNextPurge);
+        Assert.True(fake.PurgeAllGraphsCalled);
+        Assert.Empty(vm.IndexedRepos);
+        Assert.Equal(GraphLoadState.Empty, vm.State);
+    }
 }

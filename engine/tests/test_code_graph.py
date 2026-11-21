@@ -121,10 +121,14 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
         assert recall_data["estimated_tokens"] < 300
         assert 1 <= len(recall_data["code_context"]) <= 20
 
-        # 5. Delete repo graph cleanly
+        # 5. Delete repo graph cleanly & verify purge endpoint
         del_res = client.delete("/graph/repo", params={"repo": scope})
         assert del_res.status_code == 200
         assert del_res.json()["deleted"] is True
+
+        purge_res = client.post("/graph/purge")
+        assert purge_res.status_code == 200
+        assert purge_res.json()["deleted_repos"] == 0
 
 
 def test_code_graph_security_allowlist_traversal_and_auth(tmp_path: Path, monkeypatch) -> None:

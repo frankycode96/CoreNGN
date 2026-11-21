@@ -150,3 +150,19 @@ public sealed record GraphExportHtmlResponse
     public int NodesCount { get; init; }
     public int EdgesCount { get; init; }
 }
+
+/// <summary>Response for <c>DELETE /graph/repo</c>.</summary>
+public sealed record GraphDeleteResponse
+{
+    public bool Deleted { get; init; }
+    public string Scope { get; init; } = "";
+    public bool CachePurged { get; init; }
+}
+
+/// <summary>Response for <c>POST /graph/purge</c>.</summary>
+public sealed record GraphPurgeResponse
+{
+    public int DeletedRepos { get; init; }
+    public List<string> Scopes { get; init; } = [];
+    public bool CachePurged { get; init; }
+}
