@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\CoreNGN.UI.Foundation\src\CoreNGN.UI.Foundation\CoreNGN.UI.Foundation.csproj" />
+    <ProjectReference Include="..\..\packages\CoreNGN.UI.Foundation\src\CoreNGN.UI.Foundation\CoreNGN.UI.Foundation.csproj" />
   </ItemGroup>
 
   <ItemGroup>
