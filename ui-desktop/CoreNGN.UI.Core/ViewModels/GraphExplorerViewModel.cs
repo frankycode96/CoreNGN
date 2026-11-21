@@ -77,8 +77,8 @@ public partial class GraphExplorerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(PurgeButtonLabel))]
     private bool _confirmNextPurge;
 
-    public string DeleteButtonLabel => ConfirmNextDelete ? "⚠ Confirm Delete" : "🗑 Delete Graph";
-    public string PurgeButtonLabel => ConfirmNextPurge ? "⚠ Confirm Purge All" : "🧹 Purge All";
+    public string DeleteButtonLabel => ConfirmNextDelete ? "Confirm Delete" : "Delete Graph";
+    public string PurgeButtonLabel => ConfirmNextPurge ? "Confirm Purge All" : "Purge All";
 
     [ObservableProperty]
     private string _statusMessage = "Select a folder under ~/Progetti and click Index Repo.";
