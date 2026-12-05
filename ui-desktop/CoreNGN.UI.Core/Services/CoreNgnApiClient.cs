@@ -253,6 +253,19 @@ public sealed class CoreNgnApiClient : ICoreNgnApiClient, IDisposable, IAsyncDis
     // Code Graph
     // ------------------------------------------------------------------
 
+    public Task<List<ProjectDto>> ListProjectsAsync(CancellationToken cancellationToken = default) =>
+        GetAsync(CoreNgnJsonContext.Default.ListProjectDto, "/projects", cancellationToken);
+
+    public Task<ProjectDto> RegisterProjectAsync(RegisterProjectRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync(CoreNgnJsonContext.Default.ProjectDto, "/projects", request, CoreNgnJsonContext.Default.RegisterProjectRequest, cancellationToken);
+
+    public async Task<ProjectDto> MoveProjectAsync(string id, MoveProjectRequest request, CancellationToken cancellationToken = default)
+    {
+        using var content = JsonContent.Create(request, CoreNgnJsonContext.Default.MoveProjectRequest);
+        using var response = await _http.PatchAsync(new Uri(BaseUri, $"/projects/{Uri.EscapeDataString(id)}/root"), content, cancellationToken).ConfigureAwait(false);
+        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.ProjectDto, response, cancellationToken).ConfigureAwait(false))!;
+    }
+
     public Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default) =>
         GetAsync(CoreNgnJsonContext.Default.GraphStatusResponse, "/graph/status", cancellationToken);
 

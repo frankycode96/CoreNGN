@@ -207,6 +207,10 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public GraphExportHtmlResponse GraphExportHtmlStub { get; set; } = new() { Scope = "demo", Path = "/tmp/graph_demo.html", NodesCount = 2, EdgesCount = 1 };
     public GraphIndexRequest? LastGraphIndexRequest { get; private set; }
 
+    public Task<List<ProjectDto>> ListProjectsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new List<ProjectDto>());
+    public Task<ProjectDto> RegisterProjectAsync(RegisterProjectRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ProjectDto> MoveProjectAsync(string id, MoveProjectRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
     public Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(GraphStatusStub);
 

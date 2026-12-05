@@ -26,11 +26,29 @@ public partial class GraphExplorerView : UserControl
             _boundVm.HtmlExportReady += OpenExportedHtml;
     }
 
+    private async void OnProjectsExpanded(object? sender, RoutedEventArgs e)
+    {
+        if (_boundVm is { } vm && vm.RefreshProjectsCommand.CanExecute(null))
+            await vm.RefreshProjectsCommand.ExecuteAsync(null);
+    }
+
     private async void OnBrowseFolderClick(object? sender, RoutedEventArgs e)
     {
+        if (_boundVm is { } vm && await PickFolderAsync("Select Repository Folder to Index") is { } path && ReferenceEquals(vm, _boundVm))
+            vm.SetSelectedFolderPath(path);
+    }
+
+    private async void OnBrowseProjectFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (_boundVm is { } vm && await PickFolderAsync("Select Project Folder") is { } path && ReferenceEquals(vm, _boundVm))
+            vm.ProjectRootInput = path;
+    }
+
+    private async Task<string?> PickFolderAsync(string title)
+    {
         var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel?.StorageProvider is null || _boundVm is null)
-            return;
+        if (topLevel?.StorageProvider is null)
+            return null;
 
         IStorageFolder? suggestedStart = null;
         const string defaultProjectsRoot = "/home/franco/Progetti";
@@ -39,15 +57,12 @@ public partial class GraphExplorerView : UserControl
 
         var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Select Repository Folder to Index",
+            Title = title,
             AllowMultiple = false,
             SuggestedStartLocation = suggestedStart,
         });
 
-        var chosen = folders.FirstOrDefault();
-        var localPath = chosen?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(localPath))
-            _boundVm.SetSelectedFolderPath(localPath);
+        return folders.FirstOrDefault()?.TryGetLocalPath();
     }
 
     private static void OpenExportedHtml(string htmlPath)

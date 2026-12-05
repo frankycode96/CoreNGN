@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CoreNGN.UI.Core.Models;
 using CoreNGN.UI.Core.Services;
+using CoreNGN.UI.Core.ViewModels;
 
 namespace CoreNGN.UI.Core.Tests;
 
@@ -34,6 +35,74 @@ public class CoreNgnApiClientTests
 
             return _responder(request);
         }
+    }
+
+    [Fact]
+    public async Task ProjectRegistrationRefreshesRegistryWithoutIndexing()
+    {
+        const string project = """
+            {"id":"project:1","name":"Demo","root":"/projects/demo","available":true,"graph_state":"unindexed"}
+            """;
+        var calls = new List<string>();
+        var handler = new StubHttpMessageHandler(request =>
+        {
+            calls.Add($"{request.Method} {request.RequestUri!.AbsolutePath}");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.Method == HttpMethod.Get ? $"[{project}]" : project, Encoding.UTF8, "application/json"),
+            };
+        });
+        using var http = new HttpClient(handler);
+        await using var client = new CoreNgnApiClient(http, new Uri("http://localhost:8766"));
+        var vm = new GraphExplorerViewModel(client) { ProjectNameInput = "Demo", ProjectRootInput = "/projects/demo" };
+
+        await vm.RegisterProjectCommand.ExecuteAsync(null);
+
+        Assert.Equal(["POST /projects", "GET /projects"], calls);
+        using var body = JsonDocument.Parse(handler.LastRequestBody!);
+        Assert.Equal("Demo", body.RootElement.GetProperty("name").GetString());
+        Assert.Equal("/projects/demo", body.RootElement.GetProperty("root").GetString());
+        Assert.Equal("Code not indexed", vm.SelectedProject?.GraphStateLabel);
+        Assert.Equal("Folder available", vm.SelectedProject?.AvailabilityLabel);
+    }
+
+    [Fact]
+    public async Task ProjectMoveRequiresConfirmationOfCurrentTargetAndKeepsIdentity()
+    {
+        const string moved = """
+            {"id":"project:1","name":"Demo","root":"/projects/new","available":true,"graph_state":"stale"}
+            """;
+        var calls = new List<(HttpMethod Method, string Path)>();
+        var handler = new StubHttpMessageHandler(request =>
+        {
+            calls.Add((request.Method, Uri.UnescapeDataString(request.RequestUri!.AbsolutePath)));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.Method == HttpMethod.Get ? $"[{moved}]" : moved, Encoding.UTF8, "application/json"),
+            };
+        });
+        using var http = new HttpClient(handler);
+        await using var client = new CoreNgnApiClient(http, new Uri("http://localhost:8766"));
+        var vm = new GraphExplorerViewModel(client)
+        {
+            SelectedProject = new ProjectDto { Id = "project:1", Name = "Demo", Root = "/projects/old", GraphState = "stale" },
+            ProjectRootInput = "/projects/draft",
+        };
+        Assert.Equal("Folder unavailable", vm.SelectedProject?.AvailabilityLabel);
+        vm.MoveProjectCommand.Execute(null);
+        Assert.Contains("/projects/old to /projects/draft", vm.ProjectMovePrompt);
+        vm.ProjectRootInput = "/projects/new";
+        await vm.ConfirmProjectMoveCommand.ExecuteAsync(null);
+        Assert.Empty(calls);
+
+        vm.MoveProjectCommand.Execute(null);
+        Assert.Contains("/projects/old to /projects/new", vm.ProjectMovePrompt);
+        await vm.ConfirmProjectMoveCommand.ExecuteAsync(null);
+        Assert.Equal([(HttpMethod.Patch, "/projects/project:1/root"), (HttpMethod.Get, "/projects")], calls);
+        using var body = JsonDocument.Parse(handler.LastRequestBody!);
+        Assert.Equal("/projects/new", body.RootElement.GetProperty("root").GetString());
+        Assert.Equal("project:1", vm.SelectedProject?.Id);
+        Assert.Equal("Index needs updating", vm.SelectedProject?.GraphStateLabel);
     }
 
     [Fact]

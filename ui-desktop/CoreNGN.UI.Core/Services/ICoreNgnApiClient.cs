@@ -108,6 +108,10 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     // Code Graph
     // ------------------------------------------------------------------
 
+    Task<List<ProjectDto>> ListProjectsAsync(CancellationToken cancellationToken = default);
+    Task<ProjectDto> RegisterProjectAsync(RegisterProjectRequest request, CancellationToken cancellationToken = default);
+    Task<ProjectDto> MoveProjectAsync(string id, MoveProjectRequest request, CancellationToken cancellationToken = default);
+
     Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default);
 
     Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default);

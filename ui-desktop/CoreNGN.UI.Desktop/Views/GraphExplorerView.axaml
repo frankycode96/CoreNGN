@@ -57,6 +57,51 @@
       </StackPanel>
     </Border>
 
+    <Expander DockPanel.Dock="Top" Header="Registered Projects" Expanded="OnProjectsExpanded"
+              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,0,8">
+      <StackPanel Spacing="8">
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding ProjectBusy}" Height="3" />
+        <StackPanel Spacing="8" IsEnabled="{Binding !ProjectBusy}">
+          <Grid ColumnDefinitions="*,Auto">
+            <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}"
+                      PlaceholderText="Select registered project" Height="32" HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="Registered projects">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel>
+                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Foreground="{StaticResource TokenTextSecondary}" FontSize="11">
+                      <Run Text="{Binding AvailabilityLabel}" /><Run Text=" · " /><Run Text="{Binding GraphStateLabel}" />
+                    </TextBlock>
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshProjectsCommand}" Height="32" Margin="8,0,0,0" />
+          </Grid>
+          <TextBox Text="{Binding ProjectNameInput}" Watermark="Project name (for registration)"
+                   AutomationProperties.Name="Project name" Height="32" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox Text="{Binding ProjectRootInput}" Watermark="Project folder or new location"
+                     AutomationProperties.Name="Project folder or new location" Height="32" />
+            <Button Grid.Column="1" Content="Browse…" Click="OnBrowseProjectFolderClick" Height="32" Margin="8,0,0,0" />
+          </Grid>
+          <WrapPanel Orientation="Horizontal">
+            <Button Content="Register Project" Command="{Binding RegisterProjectCommand}" Height="32" Margin="0,0,8,4" />
+            <Button Content="Move Selected Project…" Command="{Binding MoveProjectCommand}" Height="32" Margin="0,0,0,4" />
+          </WrapPanel>
+          <StackPanel IsVisible="{Binding HasProjectMovePrompt}" Spacing="6">
+            <TextBlock Text="{Binding ProjectMovePrompt}" TextWrapping="Wrap" />
+            <WrapPanel Orientation="Horizontal">
+              <Button Content="Confirm Move" Command="{Binding ConfirmProjectMoveCommand}" Height="32" Margin="0,0,8,4" />
+              <Button Content="Cancel" Command="{Binding CancelProjectMoveCommand}" Height="32" Margin="0,0,0,4" />
+            </WrapPanel>
+          </StackPanel>
+        </StackPanel>
+        <TextBlock Text="{Binding ProjectStatus}" TextWrapping="Wrap" Foreground="{StaticResource TokenTextSecondary}" />
+      </StackPanel>
+    </Expander>
+
     <!-- Footer status bar -->
     <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
       <TextBlock DockPanel.Dock="Left" Text="{Binding StatusMessage}" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
