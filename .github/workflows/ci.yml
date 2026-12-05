@@ -22,15 +22,18 @@ jobs:
 
       - name: Install dependencies
         run: |
+          python -m venv .venv
+          source .venv/bin/activate
           python -m pip install --upgrade pip
-          pip install -e ./packages/corengn-kernel -e ./packages/ngn-graph
+          pip install -e ./packages/corengn-kernel \
+            -e './packages/ngn-graph[code]'
           pip install -e ".[dev]" || pip install -e . \
             pytest httpx fastapi uvicorn pydantic numpy
 
       - name: Run pytest
         env:
           PYTHONPATH: engine/src
-        run: pytest engine/tests -q
+        run: .venv/bin/python -m pytest engine/tests -q
 
   dotnet-ui:
     name: .NET Desktop UI (build & test)
