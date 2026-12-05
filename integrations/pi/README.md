@@ -17,6 +17,27 @@ API, and `rg` for the scoped literal-search fallback.
   behavior. Do not mix `repo` and `project` on a call. `project_resolve(file=…)`
   verifies a file on demand, not a global interceptor of built-in edit tools.
 
+## Install in Pi
+
+From the CoreNGN checkout, put the entry point and its helper in a dedicated
+extension directory. Pi discovers `index.ts` there, and the relative helper
+import remains intact:
+
+```sh
+ext="$HOME/.pi/agent/extensions/codegraph"
+install -d "$ext"
+install -m 644 integrations/pi/codegraph.ts "$ext/index.ts"
+install -m 644 integrations/pi/project-scope.ts "$ext/project-scope.ts"
+```
+
+If you already have `~/.pi/agent/extensions/codegraph.ts`, back it up and move
+it outside the extensions directory before reloading Pi. Keep only one Code
+Graph entry point. Do not copy `project-scope.ts` or `project-probe.ts` directly
+into `~/.pi/agent/extensions/`: Pi would try to load them as standalone
+extensions. `project-scope.ts` is an imported helper, not an extension factory;
+`project-probe.ts` is for testing only. Run `/reload` or restart Pi after the
+change.
+
 ## Isolated test
 
 Run from the checkout with CoreNGN's Python environment, setting `PI_TEST_CLI`
