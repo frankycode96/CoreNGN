@@ -1,7 +1,8 @@
 """Unified Persistence Layer (`LocalMemoryEngine`).
 
 Implements the Zero-Container Local-First persistence engine on a single SQLite
-file in WAL mode with:
+file in WAL mode backed by the shared thread-safe `ConnectionPool` (loading
+`sqlite-vec` once per pooled connection, never per query):
 1. Working Memory: LangGraph SqliteSaver atomic checkpoints + `reasoning_journal` (Thought Journal).
 2. Declarative Memory: `declarative_facts` scoped by `(repo_identifier, git_branch, category, key)`
    with typed taxonomy (`FACT`, `BELIEF` 30-day TTL, `PREFERENCE`, `IDENTITY`, `RULE`, `EXPERIENCE`),
@@ -14,21 +15,69 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import platform
+import queue
+import re
 import sqlite3
 import struct
 import sys
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.memory.git_context import GitContextInfo, resolve_git_context
+from corengn_kernel.storage import (
+    PoolExhaustedError,
+    RemoteMountError,
+    SQLiteWALPool,
+    _REMOTE_FSTYPES,
+    _SQL_IDENTIFIER_RE,
+    _mount_table,
+    assert_local_storage,
+    detect_sqlite_vec_platform_guidance,
+    sqlite_cosine_similarity as _sqlite_cosine_similarity,
+    validate_sql_identifier,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class ConnectionPool(SQLiteWALPool):
+    """CoreNGN SQLite WAL connection pool backed by :class:`corengn_kernel.storage.SQLiteWALPool`."""
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        size: int | None = None,
+        *,
+        max_connections: int = 4,
+        busy_timeout_ms: int = 5000,
+        journal_mode: str = "WAL",
+        synchronous: str = "NORMAL",
+        cache_size_kb: int = -64000,
+        foreign_keys: bool = True,
+        load_sqlite_vec: bool = True,
+        init_hook: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
+        super().__init__(
+            db_path,
+            size=size,
+            max_connections=max_connections,
+            busy_timeout_ms=busy_timeout_ms,
+            journal_mode=journal_mode,
+            synchronous=synchronous,
+            cache_size_kb=cache_size_kb,
+            foreign_keys=foreign_keys,
+            load_sqlite_vec=load_sqlite_vec,
+            init_hook=init_hook,
+            check_local_storage=False,
+        )
 
 SCHEMA_VERSION = 3
 
@@ -161,42 +210,6 @@ def deserialize_f32_vector(blob: bytes | None) -> np.ndarray | None:
     return np.frombuffer(blob, dtype="<f4", count=count)
 
 
-def _sqlite_cosine_similarity(blob_a: bytes | None, blob_b: bytes | None) -> float:
-    """Deterministic SQLite scalar UDF computing cosine similarity between two float32 BLOBs."""
-    if not blob_a or not blob_b or len(blob_a) != len(blob_b):
-        return 0.0
-    vec_a = np.frombuffer(blob_a, dtype="<f4")
-    vec_b = np.frombuffer(blob_b, dtype="<f4")
-    norm_a = float(np.linalg.norm(vec_a))
-    norm_b = float(np.linalg.norm(vec_b))
-    if norm_a <= 1e-12 or norm_b <= 1e-12:
-        return 0.0
-    sim = float(np.dot(vec_a, vec_b) / (norm_a * norm_b))
-    return max(-1.0, min(1.0, sim))
-
-
-def detect_sqlite_vec_platform_guidance() -> str:
-    """Return cross-platform remediation guidance if `sqlite-vec` C extension fails to load."""
-    os_name = sys.platform
-    arch = platform.machine().lower()
-    if os_name == "darwin":
-        return (
-            f"macOS ({arch}) detected: Ensure Python is built with `--enable-loadable-sqlite-extensions` "
-            "(e.g., Homebrew `brew install python@3.11`) and `pip install sqlite-vec` provides `vec0.dylib`."
-        )
-    if os_name.startswith("linux"):
-        return (
-            f"Linux ({arch}) detected: Ensure glibc >= 2.28 and `libsqlite3-0` with loadable extension support "
-            "are installed alongside `pip install sqlite-vec` (`vec0.so`)."
-        )
-    if os_name in {"win32", "cygwin"}:
-        return (
-            f"Windows ({arch}) detected: Ensure official python.org CPython >= 3.10 with `sqlite3.dll` "
-            "extension loading enabled and `pip install sqlite-vec` (`vec0.dll`)."
-        )
-    return f"Platform {os_name}/{arch}: Verify `sqlite-vec` C shared library compatibility."
-
-
 class LocalMemoryEngine:
     """Unified embedded SQLite engine managing Working, Declarative, Episodic, and Journal layers."""
 
@@ -206,24 +219,56 @@ class LocalMemoryEngine:
         db_path: Path | str | None = None,
         git_branch: str | None = None,
         repo_identifier: str | None = None,
+        max_connections: int | None = None,
     ) -> None:
-        self.config = config or BridgeConfig.from_env()
+        self.config = config.model_copy(deep=True) if config is not None else BridgeConfig.from_env()
         if db_path is not None:
-            self.config.db_path = Path(db_path).expanduser().resolve()
+            self.config.db_path = Path(os.path.expanduser(str(db_path))).resolve()
         if git_branch is not None:
             self.config.git_branch_override = git_branch
         if repo_identifier is not None:
             self.config.repo_id_override = repo_identifier
+        if max_connections is not None:
+            self.config.sqlite.max_connections = int(max_connections)
 
         self.db_path: Path = self.config.db_path
-        self.sqlite_vec_enabled: bool = False
-        self.sqlite_vec_diagnostic: str = "uninitialized"
+        assert_local_storage(self.db_path)
+
         self.git_context: GitContextInfo = resolve_git_context(
             workspace_path=self.config.repo_root,
             branch_override=self.config.git_branch_override,
             repo_id_override=self.config.repo_id_override,
         )
         self._ensure_directory()
+
+        sqlite_cfg = self.config.sqlite
+        self.pool = ConnectionPool(
+            self.db_path,
+            max_connections=sqlite_cfg.max_connections,
+            busy_timeout_ms=sqlite_cfg.busy_timeout_ms,
+            journal_mode=sqlite_cfg.journal_mode,
+            synchronous=sqlite_cfg.synchronous,
+            cache_size_kb=sqlite_cfg.cache_size_kb,
+            foreign_keys=sqlite_cfg.foreign_keys,
+            load_sqlite_vec=True,
+        )
+        self._vec0_disabled: bool = False
+
+    @property
+    def sqlite_vec_enabled(self) -> bool:
+        return bool(self.pool.sqlite_vec_enabled and not self._vec0_disabled)
+
+    @sqlite_vec_enabled.setter
+    def sqlite_vec_enabled(self, value: bool) -> None:
+        self._vec0_disabled = not bool(value)
+
+    @property
+    def sqlite_vec_diagnostic(self) -> str:
+        return self.pool.sqlite_vec_diagnostic
+
+    @sqlite_vec_diagnostic.setter
+    def sqlite_vec_diagnostic(self, value: str) -> None:
+        self.pool.sqlite_vec_diagnostic = value
 
     def refresh_git_context(
         self,
@@ -247,72 +292,28 @@ class LocalMemoryEngine:
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    def _configure_connection(self, conn: sqlite3.Connection) -> None:
-        """Apply WAL pragmas, register vector UDFs, and load cross-platform sqlite-vec C extension."""
-        conn.row_factory = sqlite3.Row
-        sqlite_cfg = self.config.sqlite
-
-        conn.execute(f"PRAGMA busy_timeout = {int(sqlite_cfg.busy_timeout_ms)};")
-        conn.execute(f"PRAGMA journal_mode = {sqlite_cfg.journal_mode};")
-        conn.execute(f"PRAGMA synchronous = {sqlite_cfg.synchronous};")
-        conn.execute(f"PRAGMA cache_size = {int(sqlite_cfg.cache_size_kb)};")
-        conn.execute(f"PRAGMA foreign_keys = {'ON' if sqlite_cfg.foreign_keys else 'OFF'};")
-
-        conn.create_function("vec_cosine_similarity", 2, _sqlite_cosine_similarity, deterministic=True)
-
-        if not hasattr(conn, "enable_load_extension"):
-            self.sqlite_vec_enabled = False
-            self.sqlite_vec_diagnostic = (
-                "Python sqlite3 built without enable_load_extension; using CPU float32 UDF fallback. "
-                + detect_sqlite_vec_platform_guidance()
-            )
-            return
-
-        try:
-            import sqlite_vec  # type: ignore[import-untyped]
-
-            conn.enable_load_extension(True)
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)
-            self.sqlite_vec_enabled = True
-            self.sqlite_vec_diagnostic = f"loaded ({sys.platform}/{platform.machine().lower()})"
-        except Exception as exc:  # pragma: no cover
-            self.sqlite_vec_enabled = False
-            self.sqlite_vec_diagnostic = (
-                f"fallback_udf ({exc}). {detect_sqlite_vec_platform_guidance()}"
-            )
-            logger.debug("sqlite-vec extension not loaded: %s", self.sqlite_vec_diagnostic)
-
-    def connect(self) -> sqlite3.Connection:
-        """Create and configure a new SQLite connection."""
-        conn = sqlite3.connect(str(self.db_path), timeout=self.config.sqlite.busy_timeout_ms / 1000.0)
-        self._configure_connection(conn)
-        return conn
-
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
-        """Context manager yielding a transactional WAL-configured SQLite connection."""
-        conn = self.connect()
-        try:
+        """Context manager yielding a pooled transactional WAL-configured SQLite connection."""
+        with self.pool.connection() as conn:
             yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+
+    def close(self) -> None:
+        """Close all pooled SQLite connections."""
+        self.pool.close()
 
     def _migrate_to_v3_if_needed(self, conn: sqlite3.Connection) -> None:
-        """Idempotently migrate v1/v2 schemas to v3 (`memory_type`, `expires_at`, `access_count`)."""
-        decl_info = conn.execute("PRAGMA table_info(declarative_facts);").fetchall()
+        """Idempotently migrate v1/v2 schemas to v3 using validated identifiers and parameterized queries."""
+        decl_table = validate_sql_identifier("declarative_facts")
+        decl_info = conn.execute(f"PRAGMA table_info({decl_table});").fetchall()
         if decl_info:
-            col_names = {str(r["name"]) for r in decl_info}
+            col_names = {validate_sql_identifier(str(r["name"])) for r in decl_info}
             if "git_branch" not in col_names or "repo_identifier" not in col_names or "pinned" not in col_names:
                 default_repo = self.git_context.repo_identifier
                 default_branch = self.git_context.git_branch
-                conn.executescript(
-                    f"""
-                    ALTER TABLE declarative_facts RENAME TO _declarative_facts_v1;
+                conn.execute("ALTER TABLE declarative_facts RENAME TO _declarative_facts_v1;")
+                conn.execute(
+                    """
                     CREATE TABLE declarative_facts (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         repo_identifier TEXT NOT NULL DEFAULT 'workspace:default',
@@ -327,16 +328,21 @@ class LocalMemoryEngine:
                         updated_at TEXT NOT NULL,
                         CONSTRAINT uq_declarative_repo_branch_cat_key UNIQUE (repo_identifier, git_branch, category, key)
                     );
+                    """
+                )
+                conn.execute(
+                    """
                     INSERT INTO declarative_facts (
                         id, repo_identifier, git_branch, category, key, value_json,
                         memory_type, pinned, access_count, expires_at, updated_at
                     )
-                    SELECT id, {default_repo!r}, {default_branch!r}, category, key, value_json,
+                    SELECT id, ?, ?, category, key, value_json,
                            'FACT', 0, 0, NULL, updated_at
                     FROM _declarative_facts_v1;
-                    DROP TABLE _declarative_facts_v1;
-                    """
+                    """,
+                    (default_repo, default_branch),
                 )
+                conn.execute("DROP TABLE _declarative_facts_v1;")
             else:
                 if "memory_type" not in col_names:
                     conn.execute(
@@ -349,19 +355,30 @@ class LocalMemoryEngine:
                 if "expires_at" not in col_names:
                     conn.execute("ALTER TABLE declarative_facts ADD COLUMN expires_at TEXT;")
 
-        ep_info = conn.execute("PRAGMA table_info(episodic_artifacts);").fetchall()
+        ep_table = validate_sql_identifier("episodic_artifacts")
+        ep_info = conn.execute(f"PRAGMA table_info({ep_table});").fetchall()
         if ep_info:
-            ep_cols = {str(r["name"]) for r in ep_info}
+            ep_cols = {validate_sql_identifier(str(r["name"])) for r in ep_info}
             if "repo_identifier" not in ep_cols:
                 conn.execute(
-                    f"ALTER TABLE episodic_artifacts ADD COLUMN repo_identifier TEXT NOT NULL DEFAULT {self.git_context.repo_identifier!r};"
+                    "ALTER TABLE episodic_artifacts ADD COLUMN repo_identifier TEXT NOT NULL DEFAULT 'workspace:default';"
+                )
+                conn.execute(
+                    "UPDATE episodic_artifacts SET repo_identifier = ?;",
+                    (self.git_context.repo_identifier,),
                 )
             if "git_branch" not in ep_cols:
                 conn.execute(
-                    f"ALTER TABLE episodic_artifacts ADD COLUMN git_branch TEXT NOT NULL DEFAULT {self.git_context.git_branch!r};"
+                    "ALTER TABLE episodic_artifacts ADD COLUMN git_branch TEXT NOT NULL DEFAULT 'default';"
+                )
+                conn.execute(
+                    "UPDATE episodic_artifacts SET git_branch = ?;",
+                    (self.git_context.git_branch,),
                 )
             if "pinned" not in ep_cols:
                 conn.execute("ALTER TABLE episodic_artifacts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
+            if "embedding" not in ep_cols:
+                conn.execute("ALTER TABLE episodic_artifacts ADD COLUMN embedding BLOB;")
 
     def initialize(self) -> dict[str, object]:
         """Initialize or migrate database schemas, FTS5 virtual tables, and sqlite-vec tables."""
@@ -370,10 +387,11 @@ class LocalMemoryEngine:
             conn.executescript(CORE_DDL_V3)
 
             if self.sqlite_vec_enabled:
-                dim = int(self.config.sqlite.vector_dim)
+                dim = max(8, min(4096, int(self.config.sqlite.vector_dim)))
+                vec_table = validate_sql_identifier("vec_episodic")
                 try:
                     conn.execute(
-                        f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_episodic USING vec0("
+                        f"CREATE VIRTUAL TABLE IF NOT EXISTS {vec_table} USING vec0("
                         f"artifact_id INTEGER PRIMARY KEY, embedding float[{dim}]);"
                     )
                 except sqlite3.Error as exc:
@@ -460,14 +478,10 @@ class LocalMemoryEngine:
         try:
             from langgraph.checkpoint.sqlite import SqliteSaver  # type: ignore[import-untyped]
 
-            conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-            self._configure_connection(conn)
-            try:
+            with self.connection() as conn:
                 saver = SqliteSaver(conn)
                 saver.setup()
                 yield saver
-            finally:
-                conn.close()
         except ImportError:
             from langgraph.checkpoint.memory import MemorySaver  # type: ignore[import-untyped]
 
@@ -530,3 +544,18 @@ class LocalMemoryEngine:
             "active_git_branch": self.git_context.git_branch,
             "stored_branches": sorted(str(r[0]) for r in branch_rows if r[0]),
         }
+
+
+__all__ = [
+    "CORE_DDL_V3",
+    "ConnectionPool",
+    "LocalMemoryEngine",
+    "PoolExhaustedError",
+    "SCHEMA_VERSION",
+    "_sqlite_cosine_similarity",
+    "assert_local_storage",
+    "deserialize_f32_vector",
+    "detect_sqlite_vec_platform_guidance",
+    "serialize_f32_vector",
+    "validate_sql_identifier",
+]

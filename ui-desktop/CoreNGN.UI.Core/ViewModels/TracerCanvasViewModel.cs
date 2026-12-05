@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
 
 namespace CoreNGN.UI.Core.ViewModels;
 
@@ -45,23 +47,36 @@ public sealed class TracerNode : ObservableObject
 /// <summary>
 /// Drives the 4-node DAG canvas: Context_Loader → SubWorker_Node → System1_Gatekeeper → Episodic_Consolidator.
 /// Consumes <see cref="TracerEvent"/> frames (via <see cref="ApplyEvent"/>) and transitions node states in real time.
-/// Also keeps a rolling event log for the panel below the canvas.
-/// Phase D: when an <c>intercept_paused</c> frame arrives, exposes the SubWorker candidate draft + Gatekeeper
-/// evaluation details to the human operator and offers Approve / Force Retry / Abort commands wired to
-/// <see cref="ICoreNgnApiClient.ResumeAsync"/> (time-travel resume/abort).
+/// Also keeps a rolling event log for the panel below the canvas and owns <see cref="TimeTravelViewModel"/>
+/// when wired to a live <see cref="ICoreNgnApiClient"/>.
 /// </summary>
-public sealed class TracerCanvasViewModel : ObservableObject
+public class TracerCanvasViewModel : ObservableObject
 {
     private readonly ICoreNgnApiClient? _client;
+    private readonly IUiDispatcher _dispatcher;
+
+    /// <summary>True when wired to a live <see cref="ICoreNgnApiClient"/>.</summary>
+    public bool HasClient => _client is not null;
+
+    /// <summary>Real Time-Travel state inspector bound to the same <see cref="ICoreNgnApiClient"/>.</summary>
+    public TimeTravelViewModel? TimeTravel { get; }
 
     /// <param name="client">Optional daemon client for time-travel actions; null in pure state-machine tests.</param>
-    public TracerCanvasViewModel(ICoreNgnApiClient? client = null)
+    /// <param name="dispatcher">Optional UI thread dispatcher (defaults to <see cref="ImmediateUiDispatcher"/>).</param>
+    public TracerCanvasViewModel(ICoreNgnApiClient? client = null, IUiDispatcher? dispatcher = null)
     {
         _client = client;
+        _dispatcher = dispatcher ?? ImmediateUiDispatcher.Instance;
+        if (client is not null)
+            TimeTravel = new TimeTravelViewModel(client, _dispatcher);
+
         ApproveAndResumeCommand = new AsyncRelayCommand(ApproveAndConsolidateAsync, CanExecuteTimeTravel);
         ForceRetryCommand = new AsyncRelayCommand(ForceRetryAsync, CanExecuteTimeTravel);
         AbortPipelineCommand = new AsyncRelayCommand(AbortPipelineAsync, CanExecuteTimeTravel);
+        InterceptActiveThreadCommand = new AsyncRelayCommand(InterceptActiveThreadAsync, CanInterceptActiveThread);
+        DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
     }
+
     public IReadOnlyList<TracerNode> Nodes { get; } = new[]
     {
         new TracerNode("Context_Loader"),
@@ -94,8 +109,53 @@ public sealed class TracerCanvasViewModel : ObservableObject
     public string? ActiveThreadId
     {
         get => _activeThreadId;
-        private set => SetProperty(ref _activeThreadId, value);
+        private set
+        {
+            if (SetProperty(ref _activeThreadId, value))
+            {
+                if (TimeTravel is not null && !string.IsNullOrEmpty(value))
+                    TimeTravel.ActiveThreadId = value;
+                NotifyTimeTravelCommandsCanExecute();
+            }
+        }
     }
+
+    private int _lastRoundsUsed;
+
+    /// <summary>Most recent subworker rounds_used count parsed from a <c>subworker_round</c> event.</summary>
+    public int LastRoundsUsed
+    {
+        get => _lastRoundsUsed;
+        private set => SetProperty(ref _lastRoundsUsed, value);
+    }
+
+    private bool _isBusy;
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set
+        {
+            if (SetProperty(ref _isBusy, value))
+                NotifyTimeTravelCommandsCanExecute();
+        }
+    }
+
+    private string? _errorMessage;
+
+    public string? ErrorMessage
+    {
+        get => _errorMessage;
+        set
+        {
+            if (SetProperty(ref _errorMessage, value))
+                OnPropertyChanged(nameof(HasError));
+        }
+    }
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public bool IsEmpty => EventLog.Count == 0;
 
     // ------------------------------------------------------------------
     // Time-travel intercept state (Phase D)
@@ -110,7 +170,7 @@ public sealed class TracerCanvasViewModel : ObservableObject
         private set
         {
             if (SetProperty(ref _isIntercepted, value))
-                NotifyTimeTravelCommandsCanExecute(); // Approve / Retry / Abort enable/disable with the intercept state.
+                NotifyTimeTravelCommandsCanExecute();
         }
     }
 
@@ -149,6 +209,7 @@ public sealed class TracerCanvasViewModel : ObservableObject
         get => _gatekeeperNoul;
         private set => SetProperty(ref _gatekeeperNoul, value);
     }
+
     /// <summary>Gatekeeper compliance verdict ("PASSED" / "REJECTED") from the latest <c>gatekeeper_verdict</c>.</summary>
     private string _gatekeeperCompliance = "";
 
@@ -172,20 +233,29 @@ public sealed class TracerCanvasViewModel : ObservableObject
     // ------------------------------------------------------------------
 
     /// <summary>Approve the (possibly hand-edited) draft and resume the pipeline to consolidate.</summary>
-    public IAsyncRelayCommand ApproveAndResumeCommand { get; } = null!;
+    public IAsyncRelayCommand ApproveAndResumeCommand { get; }
 
     /// <summary>Force a retry: resume with operator feedback notes so the SubWorker regenerates.</summary>
-    public IAsyncRelayCommand ForceRetryCommand { get; } = null!;
+    public IAsyncRelayCommand ForceRetryCommand { get; }
 
     /// <summary>Abort the intercepted thread entirely (macro-FSM restarts from scratch).</summary>
-    public IAsyncRelayCommand AbortPipelineCommand { get; } = null!;
+    public IAsyncRelayCommand AbortPipelineCommand { get; }
 
-    private bool CanExecuteTimeTravel() => IsIntercepted && !string.IsNullOrEmpty(ActiveThreadId);
+    /// <summary>Intercept the currently active pipeline thread.</summary>
+    public IAsyncRelayCommand InterceptActiveThreadCommand { get; }
+
+    public IRelayCommand DismissErrorCommand { get; }
+
+    private bool CanExecuteTimeTravel() => !IsBusy && IsIntercepted && !string.IsNullOrEmpty(ActiveThreadId);
+
+    private bool CanInterceptActiveThread() => !IsBusy && !IsIntercepted && !string.IsNullOrEmpty(ActiveThreadId) && _client is not null;
+
     private void NotifyTimeTravelCommandsCanExecute()
     {
         ApproveAndResumeCommand.NotifyCanExecuteChanged();
         ForceRetryCommand.NotifyCanExecuteChanged();
         AbortPipelineCommand.NotifyCanExecuteChanged();
+        InterceptActiveThreadCommand.NotifyCanExecuteChanged();
     }
 
     // ------------------------------------------------------------------
@@ -226,7 +296,6 @@ public sealed class TracerCanvasViewModel : ObservableObject
                 break;
 
             case "time_travel_resumed" when evt.Status is "resumed" or "aborted":
-                // A resume/abort restarts the macro-FSM from scratch.
                 foreach (var node in Nodes)
                     node.State = NodeState.Idle;
                 ClearInterceptState();
@@ -244,17 +313,22 @@ public sealed class TracerCanvasViewModel : ObservableObject
                 break;
 
             case "subworker_round":
+                var roundsInt = evt.RoundsUsed ?? GetPayloadInt(evt, "rounds_used");
+                var roundsText = evt.RoundsUsed?.ToString(CultureInfo.InvariantCulture)
+                                 ?? GetPayloadString(evt, "rounds_used")
+                                 ?? roundsInt.ToString(CultureInfo.InvariantCulture);
+                LastRoundsUsed = roundsInt;
                 var subNode = Nodes.FirstOrDefault(n => n.Name == "SubWorker_Node");
                 if (subNode is not null)
-                    subNode.LastEventSummary = $"rounds={GetPayloadString(evt, "rounds_used")}";
-                AppendLog($"↻ subworker round {GetPayloadString(evt, "rounds_used")} (thread {evt.ThreadId})");
+                    subNode.LastEventSummary = $"rounds={roundsText}";
+                AppendLog($"↻ subworker round {roundsText} (thread {evt.ThreadId})");
                 break;
 
             case "memory_transaction":
                 AppendLog($"💾 memory transaction on thread {evt.ThreadId}");
                 break;
 
-            default: // heartbeat and unknown frames: log only.
+            default:
                 AppendLog($"{evt.EventType} ({evt.Status})");
                 return;
         }
@@ -275,6 +349,30 @@ public sealed class TracerCanvasViewModel : ObservableObject
     // Time-travel operator actions (Phase D)
     // ------------------------------------------------------------------
 
+    /// <summary>Requests an intercept pause on the currently active pipeline thread.</summary>
+    public async Task InterceptActiveThreadAsync(CancellationToken cancellationToken = default)
+    {
+        if (_client is null || string.IsNullOrEmpty(ActiveThreadId))
+            return;
+
+        IsBusy = true;
+        ErrorMessage = null;
+        try
+        {
+            await _client.InterceptAsync(new InterceptRequest { ThreadId = ActiveThreadId, Reason = "Operator intercept" }, cancellationToken).ConfigureAwait(false);
+            AppendLog($"⏸ intercept requested for thread {ActiveThreadId}");
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            ErrorMessage = $"Intercept failed: {ex.Message}";
+            AppendLog($"⚠ intercept failed: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     /// <summary>Approve &amp; consolidate: resumes the thread with the (possibly edited) draft.</summary>
     public async Task ApproveAndConsolidateAsync(CancellationToken cancellationToken = default)
     {
@@ -282,7 +380,7 @@ public sealed class TracerCanvasViewModel : ObservableObject
             return;
 
         var action = "resume";
-        AppendLog($"✔ approve &amp; consolidate: resuming thread {ActiveThreadId} (draft edited by operator)");
+        AppendLog($"✔ approve & consolidate: resuming thread {ActiveThreadId} (draft edited by operator)");
         await SendResumeAsync(action, cancellationToken).ConfigureAwait(false);
     }
 
@@ -311,18 +409,27 @@ public sealed class TracerCanvasViewModel : ObservableObject
     private async Task SendResumeAsync(string action, CancellationToken cancellationToken)
     {
         if (_client is null)
-            return; // pure state-machine mode (tests without a client): local state only.
+        {
+            ClearInterceptState();
+            return;
+        }
 
+        IsBusy = true;
+        ErrorMessage = null;
         try
         {
             await _client.ResumeAsync(new ResumeRequest { ThreadId = ActiveThreadId!, Action = action }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
+            ErrorMessage = $"Time-travel {action} failed: {ex.Message}";
             AppendLog($"⚠ time-travel {action} failed: {ex.Message}");
         }
+        finally
+        {
+            IsBusy = false;
+        }
 
-        // Optimistic local clear; the daemon's `time_travel_resumed` frame confirms and resets nodes.
         ClearInterceptState();
     }
 
@@ -347,7 +454,7 @@ public sealed class TracerCanvasViewModel : ObservableObject
     }
 
     // ------------------------------------------------------------------
-    // Node state machine internals (unchanged from Phase B)
+    // Node state machine internals
     // ------------------------------------------------------------------
 
     private void ApplyNodeTransition(TracerEvent evt)
@@ -371,7 +478,7 @@ public sealed class TracerCanvasViewModel : ObservableObject
     {
         var node = Nodes.FirstOrDefault(n => n.Name == nodeName);
         if (node is null)
-            return; // event for an unknown node: ignore.
+            return;
 
         node.State = state;
         RefreshPulse();
@@ -392,29 +499,111 @@ public sealed class TracerCanvasViewModel : ObservableObject
 
     private void AppendLog(string line)
     {
+        var wasEmpty = EventLog.Count == 0;
         EventLog.Add(line);
         while (EventLog.Count > MaxLogEntries)
             EventLog.RemoveAt(0);
+        if (wasEmpty)
+            OnPropertyChanged(nameof(IsEmpty));
     }
 
-    private static double GetPayloadDouble(TracerEvent evt, string key)
+    private static int GetPayloadInt(TracerEvent evt, string key)
     {
         if (evt.Payload?[key] is not JsonNode node)
             return 0;
-        return node.GetValue<double>();
+
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<int>(out var i))
+                return i;
+            if (val.TryGetValue<long>(out var l))
+                return (int)l;
+            if (val.TryGetValue<double>(out var d))
+                return (int)d;
+            if (val.TryGetValue<string>(out var s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+            if (val.TryGetValue<JsonElement>(out var elem))
+            {
+                if (elem.ValueKind == JsonValueKind.Number && elem.TryGetInt32(out var ei))
+                    return ei;
+                if (elem.ValueKind == JsonValueKind.String && int.TryParse(elem.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var es))
+                    return es;
+            }
+        }
+
+        return 0;
     }
+
+    private static double GetPayloadDouble(TracerEvent evt, string key) =>
+        GetPayloadDoubleOrNull(evt, key) ?? 0;
 
     private static double? GetPayloadDoubleOrNull(TracerEvent evt, string key)
     {
         if (evt.Payload?[key] is not JsonNode node)
             return null;
-        return node.GetValue<double?>();
+
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<double>(out var d))
+                return d;
+            if (val.TryGetValue<int>(out var i))
+                return i;
+            if (val.TryGetValue<long>(out var l))
+                return l;
+            if (val.TryGetValue<string>(out var s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+            if (val.TryGetValue<JsonElement>(out var elem))
+            {
+                if (elem.ValueKind == JsonValueKind.Number && elem.TryGetDouble(out var ed))
+                    return ed;
+                if (elem.ValueKind == JsonValueKind.String && double.TryParse(elem.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var es))
+                    return es;
+            }
+        }
+
+        return null;
     }
 
     private static string? GetPayloadString(TracerEvent evt, string key)
     {
         if (evt.Payload?[key] is not JsonNode node)
             return null;
-        return node.GetValue<string>();
+
+        if (node is JsonValue val)
+        {
+            if (val.TryGetValue<string>(out var s))
+                return s;
+            if (val.TryGetValue<int>(out var i))
+                return i.ToString(CultureInfo.InvariantCulture);
+            if (val.TryGetValue<long>(out var l))
+                return l.ToString(CultureInfo.InvariantCulture);
+            if (val.TryGetValue<double>(out var d))
+                return d.ToString(CultureInfo.InvariantCulture);
+            if (val.TryGetValue<bool>(out var b))
+                return b ? "true" : "false";
+            if (val.TryGetValue<JsonElement>(out var elem))
+            {
+                return elem.ValueKind switch
+                {
+                    JsonValueKind.String => elem.GetString(),
+                    JsonValueKind.Number => elem.GetRawText(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    JsonValueKind.Null => null,
+                    _ => elem.ToString(),
+                };
+            }
+        }
+
+        return node.ToJsonString().Trim('"');
+    }
+}
+
+/// <summary>Alias subclass of <see cref="TracerCanvasViewModel"/> for callers referencing <c>TracerViewModel</c>.</summary>
+public class TracerViewModel : TracerCanvasViewModel
+{
+    public TracerViewModel(ICoreNgnApiClient? client = null, IUiDispatcher? dispatcher = null)
+        : base(client, dispatcher)
+    {
     }
 }

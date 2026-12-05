@@ -1,8 +1,8 @@
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
 
 namespace CoreNGN.UI.Core.ViewModels;
 
@@ -13,25 +13,29 @@ public enum MainTab
     MemoryVault,
     RuntimeDoctor,
     Recall,
+    CodeGraph,
 }
 
 /// <summary>
 /// Application shell: owns all tab ViewModels, drives the daemon connection status badge,
 /// the active-branch indicator and the zero-VRAM usage badge ("0 B used"), and pumps the
-/// live tracer stream into <see cref="TracerCanvasViewModel"/>.
+/// live tracer stream into <see cref="TracerCanvasViewModel"/> via <see cref="IUiDispatcher"/>.
 /// </summary>
 public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly ICoreNgnApiClient _client;
+    private readonly IUiDispatcher _dispatcher;
 
     // ------------------------------------------------------------------
     // Child ViewModels (composition root hands them in via ctor injection)
     // ------------------------------------------------------------------
 
-    public TracerCanvasViewModel Tracer { get; } = new();
+    public TracerCanvasViewModel Tracer { get; }
+    public TimeTravelViewModel TimeTravel { get; }
     public MemoryVaultViewModel MemoryVault { get; }
     public RuntimeDoctorViewModel Doctor { get; }
     public RecallViewModel Recall { get; }
+    public GraphExplorerViewModel CodeGraph { get; }
 
     // ------------------------------------------------------------------
     // Navigation
@@ -49,6 +53,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Global keybinding navigation (Ctrl+1..4): parameter is the zero-based tab index as a string.</summary>
     public ICommand NavigateToCommand { get; }
 
+    public IRelayCommand DismissErrorCommand { get; }
+
     private void NavigateTo(string? tabIndex)
     {
         if (int.TryParse(tabIndex, out var idx) && Enum.IsDefined(typeof(MainTab), idx))
@@ -56,7 +62,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     // ------------------------------------------------------------------
-    // Status bar badges
+    // Status bar badges & global error banner
     // ------------------------------------------------------------------
 
     /// <summary>Daemon health text for the status badge ("ok", "degraded", ... or error).</summary>
@@ -65,7 +71,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>True when the last health probe reported a healthy daemon.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionBadgeText), nameof(IsOffline))]
     private bool _isDaemonHealthy;
+
+    /// <summary>Badge text indicating live connectivity ("CONNECTED" vs "OFFLINE").</summary>
+    public string ConnectionBadgeText => IsDaemonHealthy ? "CONNECTED" : "OFFLINE";
+
+    public bool IsOffline => !IsDaemonHealthy;
 
     /// <summary>The daemon's active Git branch ("" until first successful fetch).</summary>
     [ObservableProperty]
@@ -75,98 +87,163 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _vramBadge = "0 B VRAM (CPU Pure)";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _errorMessage;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
     // ------------------------------------------------------------------
     // Lifecycle
     // ------------------------------------------------------------------
 
-    private readonly CancellationTokenSource _cts = new();
+    private readonly object _lifecycleLock = new();
+    private CancellationTokenSource? _cts;
+    private bool _disposed;
 
     /// <param name="client">CoreNGN daemon client shared by all tabs.</param>
     /// <param name="llmBaseUrl">Optional local LLM base address for the Runtime Doctor ping.</param>
-    public MainViewModel(ICoreNgnApiClient client, string? llmBaseUrl = null)
+    /// <param name="dispatcher">UI thread dispatcher (defaults to <see cref="ImmediateUiDispatcher"/>).</param>
+    public MainViewModel(ICoreNgnApiClient client, string? llmBaseUrl = null, IUiDispatcher? dispatcher = null)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
+        _dispatcher = dispatcher ?? ImmediateUiDispatcher.Instance;
+
+        Tracer = new TracerCanvasViewModel(client, _dispatcher);
+        TimeTravel = Tracer.TimeTravel!;
         MemoryVault = new MemoryVaultViewModel(client);
-        Doctor = new RuntimeDoctorViewModel(client, llmBaseUrl);
+        Doctor = new RuntimeDoctorViewModel(client, llmBaseUrl, _dispatcher);
         Recall = new RecallViewModel(client);
+        CodeGraph = new GraphExplorerViewModel(client);
+
         NavigateToCommand = new RelayCommand<string?>(NavigateTo);
+        DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
     }
 
     /// <summary>Starts the 5s health poll (status + VRAM badges) and the tracer SSE pump.</summary>
     public void StartMonitoring()
     {
-        if (_cts.IsCancellationRequested)
-            return;
+        CancellationToken token;
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+                return;
 
-        _ = HealthLoopAsync();
-        _ = TracerPumpAsync();
+            if (_cts is { IsCancellationRequested: false })
+                return;
+
+            _cts?.Dispose();
+            _cts = new CancellationTokenSource();
+            token = _cts.Token;
+        }
+
+        _ = HealthLoopAsync(token);
+        _ = TracerPumpAsync(token);
     }
 
     /// <summary>Stops all background pumps (called on app shutdown).</summary>
-    public void StopMonitoring() => _cts.Cancel();
-
-    private async Task HealthLoopAsync()
+    public void StopMonitoring()
     {
-        while (!_cts.IsCancellationRequested)
+        CancellationTokenSource? cts;
+        lock (_lifecycleLock)
+        {
+            cts = _cts;
+            _cts = null;
+        }
+
+        if (cts is not null)
         {
             try
             {
-                var health = await _client.GetHealthAsync(_cts.Token).ConfigureAwait(false);
-                DaemonStatusText = health.Status;
-                IsDaemonHealthy = health.Status is "ok" or "degraded";
-                VramBadge = $"{FormatBytes(health.VramBytesUsed)} VRAM (CPU Pure)";
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private async Task HealthLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var health = await _client.GetHealthAsync(cancellationToken).ConfigureAwait(false);
+                string? activeBranch = null;
 
                 try
                 {
-                    var branches = await _client.GetBranchesAsync(cancellationToken: _cts.Token).ConfigureAwait(false);
-                    ActiveBranch = branches.Branches.FirstOrDefault(b => b.Active)?.GitBranch ?? "";
+                    var branches = await _client.GetBranchesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    activeBranch = branches.Branches.FirstOrDefault(b => b.Active)?.GitBranch ?? "";
                 }
-                catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    throw; // propagate shutdown.
+                    throw;
                 }
                 catch
                 {
                     // Branch fetch is best-effort; keep the previous value on transient errors.
                 }
+
+                _dispatcher.Post(() =>
+                {
+                    DaemonStatusText = health.Status;
+                    IsDaemonHealthy = health.Status is "ok" or "degraded";
+                    VramBadge = $"{FormatBytes(health.VramBytesUsed)} VRAM (CPU Pure)";
+                    ErrorMessage = null;
+                    if (activeBranch is not null)
+                        ActiveBranch = activeBranch;
+                });
             }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return; // app shutting down.
+                return;
             }
             catch (Exception ex)
             {
-                DaemonStatusText = $"unreachable: {ex.Message}";
-                IsDaemonHealthy = false;
+                _dispatcher.Post(() =>
+                {
+                    DaemonStatusText = $"unreachable: {ex.Message}";
+                    IsDaemonHealthy = false;
+                    ErrorMessage = DaemonStatusText;
+                });
             }
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), _cts.Token).ConfigureAwait(false);
+                if (!await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                    return;
             }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return; // app shutting down.
+                return;
             }
         }
     }
 
-    /// <summary>Consumes the tracer SSE stream, feeding every frame into the canvas VM.</summary>
-    private async Task TracerPumpAsync()
+    /// <summary>Consumes the tracer SSE stream, feeding every frame into the canvas VM on the UI thread.</summary>
+    private async Task TracerPumpAsync(CancellationToken cancellationToken)
     {
         try
         {
-            await foreach (var evt in _client.TracerStream(_cts.Token).ConfigureAwait(false))
-                DispatcherSafely(() => Tracer.ApplyEvent(evt));
+            await foreach (var evt in _client.TracerStream(cancellationToken).ConfigureAwait(false))
+                _dispatcher.Post(() =>
+                {
+                    Tracer.ApplyEvent(evt);
+                    CodeGraph.ApplyEvent(evt);
+                });
         }
-        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // app shutting down.
         }
     }
-
-    /// <summary>Applies the event on the caller thread (Avalonia 11 marshals binding updates cross-thread).</summary>
-    private static void DispatcherSafely(Action action) => action();
 
     /// <summary>Formats a byte count as "0 B", "1.2 KB", "3.4 MB" ...</summary>
     public static string FormatBytes(long bytes)
@@ -189,7 +266,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Stops the monitor and releases resources.</summary>
     public void Dispose()
     {
-        _cts.Dispose();
+        if (_disposed)
+            return;
+        _disposed = true;
+        StopMonitoring();
         Doctor.Dispose();
     }
 }

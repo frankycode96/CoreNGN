@@ -167,6 +167,7 @@ class MemoryCurator:
                     details=f"Purged declarative fact ({cat.strip().lower()!r}, {key.strip()!r}).",
                 )
 
+        matched_fact: tuple[int, str, str] | None = None
         with self.engine.connection() as conn:
             row = conn.execute(
                 """
@@ -184,19 +185,23 @@ class MemoryCurator:
                         f"Cannot forget pinned declarative fact ({row['category']!r}, {row['key']!r}) without force=True."
                     )
                 conn.execute("DELETE FROM declarative_facts WHERE id = ?;", (int(row["id"]),))
-                self.engine.record_audit_event(
-                    action="forget",
-                    target_tier="declarative",
-                    target_ref=f"{row['category']}:{row['key']}",
-                    details={"fact_id": int(row["id"])},
-                )
-                return ForgetResult(
-                    target=raw,
-                    deleted=True,
-                    tier="declarative",
-                    deleted_id=int(row["id"]),
-                    details=f"Purged declarative fact id={row['id']} ({row['category']!r}, {row['key']!r}).",
-                )
+                matched_fact = (int(row["id"]), str(row["category"]), str(row["key"]))
+
+        if matched_fact is not None:
+            fact_id, cat_name, key_name = matched_fact
+            self.engine.record_audit_event(
+                action="forget",
+                target_tier="declarative",
+                target_ref=f"{cat_name}:{key_name}",
+                details={"fact_id": fact_id},
+            )
+            return ForgetResult(
+                target=raw,
+                deleted=True,
+                tier="declarative",
+                deleted_id=fact_id,
+                details=f"Purged declarative fact id={fact_id} ({cat_name!r}, {key_name!r}).",
+            )
 
         return ForgetResult(
             target=raw,

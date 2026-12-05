@@ -1,5 +1,5 @@
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
 
 namespace CoreNGN.UI.Core.Tests;
 
@@ -9,7 +9,7 @@ namespace CoreNGN.UI.Core.Tests;
 /// </summary>
 public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
 {
-    public Uri BaseUri { get; } = new("http://127.0.0.1:8765");
+    public Uri BaseUri { get; } = new("http://127.0.0.1:8766");
 
     // ------------------------------------------------------------------
     // In-memory store (fixtures populate these)
@@ -25,6 +25,9 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     /// <summary>Canned response returned by <see cref="GetBranchesAsync"/>.</summary>
     public BranchesResponse BranchesResponse { get; set; } = new();
 
+    /// <summary>Canned response returned by <see cref="GetHealthAsync"/>.</summary>
+    public HealthResponse HealthResponse { get; set; } = new() { Status = "ok", Version = "test", WalStatus = "WAL" };
+
     // ------------------------------------------------------------------
     // Recorded requests (for assertions)
     // ------------------------------------------------------------------
@@ -37,14 +40,16 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public List<PruneRequest> PruneRequests { get; } = [];
 
     public OmpRecallRequest? LastRecallRequest { get; private set; }
+    public InterceptRequest? LastInterceptRequest { get; private set; }
     public ResumeRequest? LastResumeRequest { get; private set; }
+    public BranchMergeRequest? LastMergeRequest { get; private set; }
 
     // ------------------------------------------------------------------
     // Health & models
     // ------------------------------------------------------------------
 
     public Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new HealthResponse { Status = "ok", Version = "test" });
+        Task.FromResult(HealthResponse);
 
     public Task<OmpModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new OmpModelsResponse());
@@ -82,7 +87,6 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     {
         LastPinRequest = request;
 
-        // Apply the pin/unpin to the stored fact (records are immutable → replace via `with`).
         for (var i = 0; i < Facts.Count; i++)
             if (Facts[i].Category == request.Category && Facts[i].Key == request.Key)
             {
@@ -115,20 +119,23 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     {
         PruneRequests.Add(request);
 
-        // Real prune removes low-salience episodes from the in-memory store.
         if (!request.DryRun)
             Episodes.RemoveAll(e => e.QualityScore < request.MinSalienceScore);
 
         return Task.FromResult(new ActionResponse { Ok = true });
     }
 
-    /// <summary>Last explain query sent (for assertions).</summary>
     public string? LastExplainQuery { get; private set; }
 
-    /// <summary>Canned response returned by <see cref="ExplainAsync"/>.</summary>
     public ExplainResponse ExplainResponse { get; set; } = new();
 
     public Task<ExplainResponse> ExplainAsync(string query, int topK = 8, CancellationToken cancellationToken = default)
+    {
+        LastExplainQuery = query;
+        return Task.FromResult(ExplainResponse);
+    }
+
+    public Task<ExplainResponse> ExplainPostAsync(string query, int topK = 8, CancellationToken cancellationToken = default)
     {
         LastExplainQuery = query;
         return Task.FromResult(ExplainResponse);
@@ -141,8 +148,11 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public Task<BranchesResponse> GetBranchesAsync(string? repoIdentifier = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(BranchesResponse);
 
-    public Task<ActionResponse> MergeBranchAsync(BranchMergeRequest request, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ActionResponse { Ok = true });
+    public Task<ActionResponse> MergeBranchAsync(BranchMergeRequest request, CancellationToken cancellationToken = default)
+    {
+        LastMergeRequest = request;
+        return Task.FromResult(new ActionResponse { Ok = true });
+    }
 
     // ------------------------------------------------------------------
     // Pipeline
@@ -151,8 +161,11 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public Task<PipelineRunResponse> RunPipelineAsync(PipelineRunRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(new PipelineRunResponse());
 
-    public Task<ActionResponse> InterceptAsync(InterceptRequest request, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ActionResponse { Ok = true });
+    public Task<ActionResponse> InterceptAsync(InterceptRequest request, CancellationToken cancellationToken = default)
+    {
+        LastInterceptRequest = request;
+        return Task.FromResult(new ActionResponse { Ok = true });
+    }
 
     public Task<ActionResponse> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default)
     {
@@ -161,20 +174,90 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     }
 
     // ------------------------------------------------------------------
-    // Streams (empty in tests)
+    // Streams
     // ------------------------------------------------------------------
+
+    public List<TelemetryMetrics> TelemetryFrames { get; } = [];
 
     public IAsyncEnumerable<TracerEvent> TracerStream(CancellationToken cancellationToken) => EmptyAsync<TracerEvent>();
 
-    public IAsyncEnumerable<TelemetryMetrics> TelemetryStream(CancellationToken cancellationToken) => EmptyAsync<TelemetryMetrics>();
+    public async IAsyncEnumerable<TelemetryMetrics> TelemetryStream([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var frame in TelemetryFrames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Yield();
+            yield return frame;
+        }
+    }
 
     public IAsyncEnumerable<TracerEvent> TracerWebSocket(CancellationToken cancellationToken) => EmptyAsync<TracerEvent>();
 
     public Task SendCommandAsync(WsCommand command, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     // ------------------------------------------------------------------
-    // IDisposable plumbing
+    // Code Graph stubs
     // ------------------------------------------------------------------
+
+    public GraphStatusResponse GraphStatusStub { get; set; } = new();
+    public GraphSearchResponse GraphSearchStub { get; set; } = new();
+    public GraphNeighborsResponse GraphNeighborsStub { get; set; } = new();
+    public GraphPathResponse GraphPathStub { get; set; } = new();
+    public GraphImpactResponse GraphImpactStub { get; set; } = new();
+    public GraphExportHtmlResponse GraphExportHtmlStub { get; set; } = new() { Scope = "demo", Path = "/tmp/graph_demo.html", NodesCount = 2, EdgesCount = 1 };
+    public GraphIndexRequest? LastGraphIndexRequest { get; private set; }
+
+    public Task<List<ProjectDto>> ListProjectsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new List<ProjectDto>());
+    public Task<ProjectDto> RegisterProjectAsync(RegisterProjectRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<ProjectDto> MoveProjectAsync(string id, MoveProjectRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphStatusStub);
+
+    public Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default)
+    {
+        LastGraphIndexRequest = request;
+        return Task.FromResult(new GraphIndexResponse
+        {
+            JobId = "job-test-1",
+            Scope = "demo",
+            RepoPath = request.RepoPath,
+            Status = "queued",
+        });
+    }
+
+    public Task<GraphSearchResponse> SearchGraphAsync(string? repo, string query, int limit = 30, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphSearchStub);
+
+    public Task<GraphNeighborsResponse> GetGraphNeighborsAsync(string? repo, string node, int depth = 1, string direction = "both", int limit = 200, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphNeighborsStub);
+
+    public Task<GraphPathResponse> FindGraphPathAsync(string? repo, string fromNode, string toNode, int maxDepth = 6, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphPathStub);
+
+    public Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphImpactStub);
+
+    public Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GraphExportHtmlStub);
+
+    public string? LastDeletedGraphRepo { get; private set; }
+    public bool PurgeAllGraphsCalled { get; private set; }
+
+    public Task<GraphDeleteResponse> DeleteGraphRepoAsync(string repo, CancellationToken cancellationToken = default)
+    {
+        LastDeletedGraphRepo = repo;
+        GraphStatusStub.Repos.RemoveAll(r => r.Scope == repo || r.Root == repo);
+        return Task.FromResult(new GraphDeleteResponse { Deleted = true, Scope = repo, CachePurged = true });
+    }
+
+    public Task<GraphPurgeResponse> PurgeAllGraphsAsync(CancellationToken cancellationToken = default)
+    {
+        PurgeAllGraphsCalled = true;
+        var scopes = GraphStatusStub.Repos.Select(r => r.Scope).ToList();
+        GraphStatusStub.Repos.Clear();
+        return Task.FromResult(new GraphPurgeResponse { DeletedRepos = scopes.Count, Scopes = scopes, CachePurged = true });
+    }
 
     ValueTask IAsyncDisposable.DisposeAsync() => ValueTask.CompletedTask;
 

@@ -3,7 +3,7 @@ using CoreNGN.UI.Core.ViewModels;
 
 namespace CoreNGN.UI.Core.Tests;
 
-/// <summary>Covers load / pin-toggle / forget / prune commands against the in-memory fake client.</summary>
+/// <summary>Covers load / pin-toggle / forget / two-step prune confirmation commands against the in-memory fake client.</summary>
 public class MemoryVaultViewModelTests
 {
     private static FakeCoreNgnApiClient CreateClient(out List<MemoryFactDto> facts, out List<MemoryEpisodeDto> episodes)
@@ -37,6 +37,7 @@ public class MemoryVaultViewModelTests
 
         Assert.Equal(2, vm.Facts.Count);
         Assert.Equal(2, vm.Episodes.Count);
+        Assert.False(vm.IsEmpty);
         Assert.Equal("Loaded 2 facts + 2 episodes.", vm.StatusMessage);
     }
 
@@ -59,7 +60,7 @@ public class MemoryVaultViewModelTests
         var vm = new MemoryVaultViewModel(client);
         await vm.LoadAsync();
 
-        vm.SelectedFact = vm.Facts.Single(f => f.Key == "theme"); // Pinned=false → pin.
+        vm.SelectedFact = vm.Facts.Single(f => f.Key == "theme");
         await vm.PinSelectedFactAsync();
 
         Assert.NotNull(client.LastPinRequest);
@@ -67,7 +68,6 @@ public class MemoryVaultViewModelTests
         Assert.Equal("user-preferences", client.LastPinRequest.Category);
         Assert.Equal("theme", client.LastPinRequest.Key);
 
-        // Reload reflects the toggle in the store.
         Assert.True(vm.Facts.Single(f => f.Key == "theme").Pinned);
     }
 
@@ -78,7 +78,7 @@ public class MemoryVaultViewModelTests
         var vm = new MemoryVaultViewModel(client);
         await vm.LoadAsync();
 
-        vm.SelectedFact = vm.Facts.Single(f => f.Key == "style"); // Pinned=true → unpin.
+        vm.SelectedFact = vm.Facts.Single(f => f.Key == "style");
         await vm.PinSelectedFactAsync();
 
         Assert.False(client.LastPinRequest!.Pinned);
@@ -104,9 +104,9 @@ public class MemoryVaultViewModelTests
         await vm.LoadAsync();
 
         vm.SelectedFact = vm.Facts.Single(f => f.Id == 1);
-        await vm.ForgetSelectedAsync(); // first Delete: arm.
+        await vm.ForgetSelectedAsync();
 
-        Assert.Null(client.LastForgetTarget); // no request yet.
+        Assert.Null(client.LastForgetTarget);
         Assert.Equal("fact:1", vm.ForgetArmedTarget);
         Assert.Equal("Press Delete again to forget 'fact:1'.", vm.StatusMessage);
     }
@@ -119,12 +119,12 @@ public class MemoryVaultViewModelTests
         await vm.LoadAsync();
 
         vm.SelectedFact = vm.Facts.Single(f => f.Id == 1);
-        await vm.ForgetSelectedAsync(); // arm.
-        await vm.ForgetSelectedAsync(); // confirm.
+        await vm.ForgetSelectedAsync(); // arm
+        await vm.ForgetSelectedAsync(); // confirm
 
         Assert.Equal("fact:1", client.LastForgetTarget);
-        Assert.Null(vm.ForgetArmedTarget); // disarmed after execution.
-        Assert.DoesNotContain(vm.Facts, f => f.Id == 1); // store + grid refreshed.
+        Assert.Null(vm.ForgetArmedTarget);
+        Assert.DoesNotContain(vm.Facts, f => f.Id == 1);
     }
 
     [Fact]
@@ -135,28 +135,54 @@ public class MemoryVaultViewModelTests
         await vm.LoadAsync();
 
         vm.SelectedEpisode = vm.Episodes.Single(e => e.Id == 10);
-        await vm.ForgetSelectedAsync(); // arm.
-        await vm.ForgetSelectedAsync(); // confirm.
+        await vm.ForgetSelectedAsync(); // arm
+        await vm.ForgetSelectedAsync(); // confirm
 
         Assert.Equal("ep:10", client.LastForgetTarget);
     }
 
     [Fact]
-    public async Task Prune_IssuesDryRunBeforeRealPrune()
+    public async Task Prune_FirstCallRunsDryRunAndArmsConfirmation_SecondCallExecutesDestructivePrune()
     {
         var client = CreateClient(out _, out _);
-        var vm = new MemoryVaultViewModel(client);
+        var vm = new CurationViewModel(client);
+        await vm.LoadAsync();
 
+        // Step 1: First PruneAsync runs DryRun=true and sets IsPruneConfirmPending=true
+        await vm.PruneAsync();
+
+        Assert.Single(client.PruneRequests);
+        Assert.True(client.PruneRequests[0].DryRun);
+        Assert.True(vm.IsPruneConfirmPending);
+        Assert.Contains(vm.Episodes, e => e.Id == 11); // not deleted yet
+
+        // Step 2: Second PruneAsync confirms and executes DryRun=false
         await vm.PruneAsync();
 
         Assert.Equal(2, client.PruneRequests.Count);
-        Assert.True(client.PruneRequests[0].DryRun); // dry-run first.
+        Assert.True(client.PruneRequests[0].DryRun);
         Assert.False(client.PruneRequests[1].DryRun);
+        Assert.False(vm.IsPruneConfirmPending);
         Assert.All(client.PruneRequests, r => Assert.Equal((30, 0.5), (r.OlderThanDays, r.MinSalienceScore)));
-
-        // Real prune removed the low-salience episode from the refreshed grid.
         Assert.DoesNotContain(vm.Episodes, e => e.Id == 11);
     }
+
+    [Fact]
+    public async Task Prune_CancelPruneConfirmation_DisarmsWithoutExecutingDestructivePrune()
+    {
+        var client = CreateClient(out _, out _);
+        var vm = new CurationViewModel(client);
+
+        await vm.PruneAsync();
+        Assert.True(vm.IsPruneConfirmPending);
+
+        vm.CancelPruneCommand.Execute(null);
+
+        Assert.False(vm.IsPruneConfirmPending);
+        Assert.Single(client.PruneRequests);
+        Assert.True(client.PruneRequests[0].DryRun);
+    }
+
     // ------------------------------------------------------------------
     // Phase D: Explain Breakdown panel
     // ------------------------------------------------------------------
@@ -210,7 +236,7 @@ public class MemoryVaultViewModelTests
     [Fact]
     public void Bm25Share_ZeroWhenNoSignal()
     {
-        var c = new ExplainCandidate(); // both weighted scores default to 0.
+        var c = new ExplainCandidate();
 
         Assert.Equal(0, MemoryVaultViewModel.Bm25Share(c));
         Assert.Equal(0, MemoryVaultViewModel.VectorShare(c));

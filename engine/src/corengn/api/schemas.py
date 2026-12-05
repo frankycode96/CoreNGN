@@ -292,6 +292,10 @@ class OmpRetainRequest(BaseModel):
     repo_identifier: Optional[str] = None
     git_branch: Optional[str] = None
     auto_retain: bool = Field(default=True, description="Run System-1 gating before persistence.")
+    validate_code: bool = Field(
+        default=False,
+        description="Explicitly validate payload through the 5-layer AST sandbox and reject if unsafe.",
+    )
     pinned: bool = False
     tags: list[str] = Field(default_factory=list)
     # Backward-compatible legacy CoreNGN retain fields.
@@ -346,6 +350,7 @@ class OmpRecallResponse(BaseModel):
     max_token_ceiling: int = Field(default=299, ge=1, le=299)
     mental_models: dict[str, list[OmpRecalledItem]] = Field(default_factory=dict)
     items: list[OmpRecalledItem] = Field(default_factory=list)
+    code_context: list[dict[str, Any]] = Field(default_factory=list)
     truncated: bool = False
     latency_ms: float = 0.0
 
@@ -377,6 +382,7 @@ class TracerEvent(BaseModel):
         "subworker_round",
         "intercept_paused",
         "time_travel_resumed",
+        "graph_index",
         "heartbeat",
     ]
     thread_id: str

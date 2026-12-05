@@ -141,6 +141,112 @@ class TestHindsightMentalModels:
 
 
 class TestHindsightMemoriesAndRecall:
+    @pytest.mark.parametrize("query, expected", [
+        ("quasar spectroscopy", set()),
+        ("OMP GitHub configured GitHub Copilot OAuth git SSH gh credential oh my pi migration", set()),
+        ("octokit", {
+            "decisions:octokit = Use the official API client",
+            "Task: Configure octokit => Artifact: Use paginated API calls for long lists.",
+        }),
+    ])
+    def test_manual_recall_requires_relevance_and_deduplicates(self, app_and_client, query, expected):
+        app, client = app_and_client
+        ctx = app.state.corengn
+        for bank in ("omp", "global"):
+            ctx.declarative.upsert_fact(
+                "decisions", "octokit", "Use the official API client",
+                repo_identifier=bank,
+            )
+        ctx.declarative.upsert_fact(
+            "conventions", "shader", "Always validate graphics driver changes",
+            repo_identifier="omp", memory_type="RULE", pinned=True,
+        )
+        for _ in range(2):
+            ctx.episodic.record_episode(
+                "Configure octokit", "Use paginated API calls for long lists.", repo_identifier="omp",
+            )
+        ctx.episodic.record_episode(
+            "Inspect GPU thermals", "Record fan speed under sustained graphics load.", repo_identifier="omp",
+        )
+
+        ctx.episodic.record_episode(
+            "Evaluate Ghidra", "Review the GitHub project for static analysis.", repo_identifier="omp",
+        )
+
+        response = client.post("/v1/default/banks/omp/recall", json={"query": query})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["bank_id"] == "omp"
+        assert data["query"] == query
+        assert data["results"] == data["memories"]
+        assert data["total"] == len(data["results"])
+        texts = [item["text"] for item in data["results"]]
+        assert set(texts) == expected
+        assert len(texts) == len(expected)
+
+    @pytest.mark.parametrize("term", ["日本語", "città"])
+    def test_manual_recall_finds_exact_unicode_episode(self, app_and_client, term):
+        app, client = app_and_client
+        app.state.corengn.episodic.record_episode(
+            "Language configuration", f"Select {term} in the settings.", repo_identifier="omp",
+        )
+
+        response = client.post("/v1/default/banks/omp/recall", json={"query": term})
+        assert response.status_code == 200
+        assert [item["text"] for item in response.json()["results"]] == [
+            f"Task: Language configuration => Artifact: Select {term} in the settings.",
+        ]
+
+    @pytest.mark.parametrize("first_batch_match", [False, True])
+    def test_manual_recall_finds_episode_using_terms_after_first_fts_batch(self, app_and_client, first_batch_match):
+        app, client = app_and_client
+        app.state.corengn.episodic.record_episode(
+            "API credentials", "Configure octokit with passkeys.", repo_identifier="omp",
+        )
+        filler = [f"unrelated{i}" for i in range(16)]
+        terms = ["octokit", *filler, "passkeys"] if first_batch_match else [*filler, "octokit", "passkeys"]
+        query = " ".join(terms)
+
+        response = client.post("/v1/default/banks/omp/recall", json={"query": query})
+        assert response.status_code == 200
+        assert [item["text"] for item in response.json()["results"]] == [
+            "Task: API credentials => Artifact: Configure octokit with passkeys.",
+        ]
+
+    def test_manual_recall_finds_fact_after_candidate_exhaustion(self, app_and_client):
+        app, client = app_and_client
+        facts = app.state.corengn.declarative
+        facts.upsert_fact("decisions", "octokit", "Use the API client", repo_identifier="omp")
+        for index in range(41):
+            facts.upsert_fact(
+                "conventions", f"shader-{index}", "Validate graphics drivers",
+                repo_identifier="omp", memory_type="RULE", pinned=True,
+            )
+
+        response = client.post("/v1/default/banks/omp/recall", json={"query": "octokit", "limit": 1})
+        assert response.status_code == 200
+        assert [item["text"] for item in response.json()["results"]] == [
+            "decisions:octokit = Use the API client",
+        ]
+
+    def test_manual_recall_finds_unique_episode_after_candidate_exhaustion(self, app_and_client):
+        app, client = app_and_client
+        episodes = app.state.corengn.episodic
+        episodes.record_episode(
+            "Pagination", "Add a cursor to each octokit request.",
+            repo_identifier="omp", created_at="2000-01-01T00:00:00Z",
+        )
+        for _ in range(60):
+            episodes.record_episode("octokit", "Configure the API client.", repo_identifier="omp")
+
+        response = client.post("/v1/default/banks/omp/recall", json={"query": "octokit", "limit": 1})
+        assert response.status_code == 200
+        texts = [item["text"] for item in response.json()["results"]]
+        assert sorted(texts) == [
+            "Task: Pagination => Artifact: Add a cursor to each octokit request.",
+            "Task: octokit => Artifact: Configure the API client.",
+        ]
+
     def test_memories_retain_recall_and_reflect(self, app_and_client):
         _, client = app_and_client
 

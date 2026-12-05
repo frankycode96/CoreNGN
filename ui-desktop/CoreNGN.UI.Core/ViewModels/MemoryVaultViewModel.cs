@@ -1,12 +1,14 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
 
 namespace CoreNGN.UI.Core.ViewModels;
 
 /// <summary>
-/// Memory Vault tab: declarative facts + episodic artifacts grids with real pin / forget / prune commands.
+/// Memory Vault (Curation) tab: declarative facts + episodic artifacts grids with real pin / forget / prune commands.
+/// Enforces two-step confirmation for both destructive <see cref="ForgetSelectedAsync"/> and <see cref="PruneAsync"/>.
 /// Phase D: adds the Explain Breakdown panel — fetches <c>GET /memory/explain</c> for a query and exposes
 /// per-candidate meters (BM25 vs vector cosine, RRF contribution, recency decay, token budget).
 /// </summary>
@@ -15,10 +17,12 @@ public partial class MemoryVaultViewModel : ObservableObject
     private readonly ICoreNgnApiClient _client;
 
     [ObservableProperty]
-    private List<MemoryFactDto> _facts = [];
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private ObservableCollection<MemoryFactDto> _facts = new();
 
     [ObservableProperty]
-    private List<MemoryEpisodeDto> _episodes = [];
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    private ObservableCollection<MemoryEpisodeDto> _episodes = new();
 
     /// <summary>Optional category filter for the facts grid (null/empty = all).</summary>
     [ObservableProperty]
@@ -32,11 +36,35 @@ public partial class MemoryVaultViewModel : ObservableObject
 
     /// <summary>True while a command is in flight (disables buttons).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEmpty))]
+    [NotifyCanExecuteChangedFor(
+        nameof(LoadCommand),
+        nameof(PinCommand),
+        nameof(ForgetCommand),
+        nameof(PruneCommand),
+        nameof(CancelPruneCommand),
+        nameof(RunExplainCommand))]
     private bool _isBusy;
 
     /// <summary>Last action outcome for the status line.</summary>
     [ObservableProperty]
     private string? _statusMessage = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _errorMessage;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    /// <summary>True when neither facts nor episodes are loaded and no request is in flight.</summary>
+    public bool IsEmpty => !IsBusy && Facts.Count == 0 && Episodes.Count == 0;
+
+    /// <summary>
+    /// True after a prune dry-run has executed and before the operator confirms the destructive prune.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelPruneCommand))]
+    private bool _isPruneConfirmPending;
 
     // ------------------------------------------------------------------
     // Explain Breakdown panel (Phase D)
@@ -54,7 +82,9 @@ public partial class MemoryVaultViewModel : ObservableObject
     public IAsyncRelayCommand PinCommand { get; }
     public IAsyncRelayCommand ForgetCommand { get; }
     public IAsyncRelayCommand PruneCommand { get; }
+    public IRelayCommand CancelPruneCommand { get; }
     public IAsyncRelayCommand RunExplainCommand { get; }
+    public IRelayCommand DismissErrorCommand { get; }
 
     public MemoryVaultViewModel(ICoreNgnApiClient client)
     {
@@ -63,24 +93,40 @@ public partial class MemoryVaultViewModel : ObservableObject
         PinCommand = new AsyncRelayCommand(() => PinSelectedFactAsync(), CanExecute);
         ForgetCommand = new AsyncRelayCommand(() => ForgetSelectedAsync(), CanExecute);
         PruneCommand = new AsyncRelayCommand(() => PruneAsync(), CanExecute);
+        CancelPruneCommand = new RelayCommand(CancelPruneConfirmation, () => !IsBusy && IsPruneConfirmPending);
         RunExplainCommand = new AsyncRelayCommand(RunExplainAsync, CanExecute);
+        DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
     }
 
     private bool CanExecute() => !IsBusy;
+
+    /// <summary>Cancels a pending prune confirmation without executing the destructive prune.</summary>
+    public void CancelPruneConfirmation()
+    {
+        if (!IsPruneConfirmPending)
+            return;
+
+        IsPruneConfirmPending = false;
+        StatusMessage = "Prune cancelled.";
+    }
 
     /// <summary>Loads facts (optionally filtered by category) and episodes from the daemon.</summary>
     public async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
-            Facts = await _client.GetFactsAsync(CategoryFilter, limit: 100, cancellationToken).ConfigureAwait(false);
-            Episodes = await _client.GetEpisodesAsync(limit: 50, cancellationToken).ConfigureAwait(false);
+            var facts = await _client.GetFactsAsync(CategoryFilter, limit: 100, cancellationToken).ConfigureAwait(false);
+            var episodes = await _client.GetEpisodesAsync(limit: 50, cancellationToken).ConfigureAwait(false);
+            Facts = new ObservableCollection<MemoryFactDto>(facts);
+            Episodes = new ObservableCollection<MemoryEpisodeDto>(episodes);
             StatusMessage = $"Loaded {Facts.Count} facts + {Episodes.Count} episodes.";
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Load failed: {ex.Message}";
+            ErrorMessage = $"Load failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -98,6 +144,7 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
 
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
             var request = new PinRequest
@@ -114,7 +161,8 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Pin failed: {ex.Message}";
+            ErrorMessage = $"Pin failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -152,6 +200,7 @@ public partial class MemoryVaultViewModel : ObservableObject
 
         ForgetArmedTarget = null; // disarm before executing (even on failure).
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
             await _client.ForgetAsync(new ForgetRequest { Target = target, Force = false }, cancellationToken).ConfigureAwait(false);
@@ -162,7 +211,8 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Forget failed: {ex.Message}";
+            ErrorMessage = $"Forget failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -170,22 +220,35 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
     }
 
-    /// <summary>Runs a prune dry-run, then the real prune (30-day / salience 0.5 defaults).</summary>
+    /// <summary>
+    /// Two-step prune with <see cref="IsPruneConfirmPending"/> confirmation guard:
+    /// 1st call runs <c>DryRun = true</c> and arms <see cref="IsPruneConfirmPending"/>.
+    /// 2nd call (while <see cref="IsPruneConfirmPending"/> is true) executes the destructive <c>DryRun = false</c> prune and refreshes grids.
+    /// </summary>
     public async Task PruneAsync(CancellationToken cancellationToken = default)
     {
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
-            // Dry run first so the user sees what would be removed before committing.
-            await _client.PruneAsync(new PruneRequest { OlderThanDays = 30, MinSalienceScore = 0.5, DryRun = true }, cancellationToken).ConfigureAwait(false);
+            if (!IsPruneConfirmPending)
+            {
+                await _client.PruneAsync(new PruneRequest { OlderThanDays = 30, MinSalienceScore = 0.5, DryRun = true }, cancellationToken).ConfigureAwait(false);
+                IsPruneConfirmPending = true;
+                StatusMessage = "Prune dry-run complete. Click Prune again to confirm permanent deletion.";
+                return;
+            }
 
+            IsPruneConfirmPending = false;
             await _client.PruneAsync(new PruneRequest { OlderThanDays = 30, MinSalienceScore = 0.5, DryRun = false }, cancellationToken).ConfigureAwait(false);
             StatusMessage = "Pruned low-salience records (dry-run executed first).";
             await LoadAsync(cancellationToken).ConfigureAwait(false); // refresh grids.
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Prune failed: {ex.Message}";
+            IsPruneConfirmPending = false;
+            ErrorMessage = $"Prune failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -203,6 +266,7 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
 
         IsBusy = true;
+        ErrorMessage = null;
         try
         {
             ExplainReport = await _client.ExplainAsync(ExplainQuery!, topK: 8, cancellationToken).ConfigureAwait(false);
@@ -211,7 +275,8 @@ public partial class MemoryVaultViewModel : ObservableObject
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            StatusMessage = $"Explain failed: {ex.Message}";
+            ErrorMessage = $"Explain failed: {ex.Message}";
+            StatusMessage = ErrorMessage;
         }
         finally
         {
@@ -237,4 +302,13 @@ public partial class MemoryVaultViewModel : ObservableObject
 
     /// <summary>Token-budget headroom: tokens left before the context ceiling (clamped to &ge; 0).</summary>
     public static int TokenHeadroom(ExplainResponse report) => Math.Max(0, report.MaxTokenBudget - report.TotalTokensUsed);
+}
+
+/// <summary>Alias subclass of <see cref="MemoryVaultViewModel"/> for callers referencing <c>CurationViewModel</c>.</summary>
+public class CurationViewModel : MemoryVaultViewModel
+{
+    public CurationViewModel(ICoreNgnApiClient client)
+        : base(client)
+    {
+    }
 }

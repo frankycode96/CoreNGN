@@ -1,8 +1,9 @@
 using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using CoreNGN.UI.Core.Services;
 using CoreNGN.UI.Core.Models;
+using CoreNGN.UI.Core.Services;
+
 namespace CoreNGN.UI.Core.ViewModels;
 
 /// <summary>
@@ -12,7 +13,11 @@ namespace CoreNGN.UI.Core.ViewModels;
 public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
 {
     private readonly ICoreNgnApiClient _client;
+    private readonly IUiDispatcher _dispatcher;
     private readonly HttpClient? _llmHttp;
+    private readonly object _monitorLock = new();
+    private CancellationTokenSource? _monitorCts;
+    private bool _disposed;
 
     // ------------------------------------------------------------------
     // Health (GET /health, polled every 5s)
@@ -20,7 +25,12 @@ public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
 
     /// <summary>"ok" | "degraded" | "unhealthy", or the last error message when unreachable.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsConnected), nameof(ConnectionBadgeText))]
     private string _daemonStatus = "";
+
+    public bool IsConnected => DaemonStatus is "ok" or "degraded";
+
+    public string ConnectionBadgeText => IsConnected ? "CONNECTED" : "OFFLINE";
 
     [ObservableProperty]
     private string _version = "";
@@ -82,12 +92,19 @@ public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _llmModelCount;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _errorMessage;
+
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+
     // ------------------------------------------------------------------
     // Context budget bar (< 300 token ceiling)
     // ------------------------------------------------------------------
 
     /// <summary>Estimated tokens currently reserved for context injection.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ContextBudgetPercent))]
     private int _contextTokensUsed;
 
     /// <summary>Token ceiling (strictly &lt;300, i.e. 299).</summary>
@@ -103,72 +120,135 @@ public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
 
     public IAsyncRelayCommand RefreshHealthCommand { get; }
     public IAsyncRelayCommand PingLlmCommand { get; }
+    public IRelayCommand DismissErrorCommand { get; }
 
-    private readonly CancellationTokenSource _monitorCts = new();
+    /// <summary>True when the background health polling loop is currently active.</summary>
+    public bool IsMonitoring
+    {
+        get
+        {
+            lock (_monitorLock)
+                return _monitorCts is { IsCancellationRequested: false };
+        }
+    }
 
     /// <param name="client">CoreNGN daemon client (health + telemetry).</param>
     /// <param name="llmBaseUrl">Optional local LLM base address (e.g. http://127.0.0.1:8080); null disables the ping.</param>
-    public RuntimeDoctorViewModel(ICoreNgnApiClient client, string? llmBaseUrl = null)
+    /// <param name="dispatcher">Optional UI thread dispatcher (defaults to <see cref="ImmediateUiDispatcher"/>).</param>
+    public RuntimeDoctorViewModel(ICoreNgnApiClient client, string? llmBaseUrl = null, IUiDispatcher? dispatcher = null)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
+        _dispatcher = dispatcher ?? ImmediateUiDispatcher.Instance;
 
         if (!string.IsNullOrWhiteSpace(llmBaseUrl))
             _llmHttp = new HttpClient { BaseAddress = new Uri(llmBaseUrl), Timeout = TimeSpan.FromSeconds(3) };
 
         RefreshHealthCommand = new AsyncRelayCommand(() => CheckHealthAsync(), CanExecute);
         PingLlmCommand = new AsyncRelayCommand(PingLocalLlmAsync, CanExecute);
+        DismissErrorCommand = new RelayCommand(() => ErrorMessage = null);
     }
 
     private bool CanExecute() => !IsBusy;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RefreshHealthCommand), nameof(PingLlmCommand))]
     private bool _isBusy;
 
-    /// <summary>Starts the 5s health poll and the telemetry SSE pump. Idempotent.</summary>
+    /// <summary>Starts the 5s health poll. Strictly idempotent: does not spawn duplicate loops across tab switches.</summary>
     public void StartMonitoring()
     {
-        if (_monitorCts.IsCancellationRequested)
-            return;
+        CancellationToken token;
+        lock (_monitorLock)
+        {
+            if (_disposed)
+                return;
 
-        _ = MonitorAsync();
+            if (_monitorCts is { IsCancellationRequested: false })
+                return;
+
+            _monitorCts?.Dispose();
+            _monitorCts = new CancellationTokenSource();
+            token = _monitorCts.Token;
+        }
+
+        _ = MonitorAsync(token);
+    }
+
+    /// <summary>Stops the periodic health poll and disposes its <see cref="CancellationTokenSource"/>.</summary>
+    public void StopMonitoring()
+    {
+        CancellationTokenSource? cts;
+        lock (_monitorLock)
+        {
+            cts = _monitorCts;
+            _monitorCts = null;
+        }
+
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
     }
 
     /// <summary>Fetches one health snapshot from the daemon.</summary>
     public async Task CheckHealthAsync(CancellationToken cancellationToken = default)
     {
-        IsBusy = true;
+        _dispatcher.Post(() => IsBusy = true);
         try
         {
             var health = await _client.GetHealthAsync(cancellationToken).ConfigureAwait(false);
-            DaemonStatus = health.Status;
-            Version = health.Version;
-            UptimeSeconds = health.UptimeSeconds;
-            FsmMachinesLoaded = health.FsmMachinesLoaded;
-            ActiveSessions = health.ActiveSessions;
-            WalStatus = health.WalStatus;
-            VramBytesUsed = health.VramBytesUsed;
+            _dispatcher.Post(() =>
+            {
+                DaemonStatus = health.Status;
+                Version = health.Version;
+                UptimeSeconds = health.UptimeSeconds;
+                FsmMachinesLoaded = health.FsmMachinesLoaded;
+                ActiveSessions = health.ActiveSessions;
+                WalStatus = health.WalStatus;
+                VramBytesUsed = health.VramBytesUsed;
+                ErrorMessage = null;
+            });
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            DaemonStatus = $"unreachable: {ex.Message}";
+            _dispatcher.Post(() =>
+            {
+                DaemonStatus = $"unreachable: {ex.Message}";
+                ErrorMessage = DaemonStatus;
+            });
         }
         finally
         {
-            IsBusy = false;
+            _dispatcher.Post(() => IsBusy = false);
         }
     }
 
-    /// <summary>Consumes the telemetry SSE stream, updating gauges on each frame.</summary>
+    /// <summary>Consumes the telemetry SSE stream, updating gauges on each frame via the UI dispatcher.</summary>
     public async Task ConsumeTelemetryAsync(CancellationToken cancellationToken)
     {
         await foreach (var metrics in _client.TelemetryStream(cancellationToken).ConfigureAwait(false))
         {
-            CpuPercent = metrics.CpuPercent;
-            MemoryBytes = metrics.MemoryBytes;
-            FsmTransitionsPerSec = metrics.FsmTransitionsPerSec;
-            RecallLatencyMsP50 = metrics.RecallLatencyMsP50;
-            RecallLatencyMsP99 = metrics.RecallLatencyMsP99;
-            ErrorRate = metrics.ErrorRate;
+            _dispatcher.Post(() =>
+            {
+                CpuPercent = metrics.CpuPercent;
+                MemoryBytes = metrics.MemoryBytes;
+                FsmTransitionsPerSec = metrics.FsmTransitionsPerSec;
+                RecallLatencyMsP50 = metrics.RecallLatencyMsP50;
+                RecallLatencyMsP99 = metrics.RecallLatencyMsP99;
+                ErrorRate = metrics.ErrorRate;
+                if (metrics.ActiveSessions >= 0)
+                    ActiveSessions = metrics.ActiveSessions;
+            });
         }
     }
 
@@ -190,38 +270,49 @@ public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
 
-            LlmStatus = "online";
-            LlmModelCount = CountModels(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            var count = CountModels(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            _dispatcher.Post(() =>
+            {
+                LlmStatus = "online";
+                LlmModelCount = count;
+            });
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            LlmStatus = $"offline: {ex.Message}";
-            LlmModelCount = 0;
+            _dispatcher.Post(() =>
+            {
+                LlmStatus = $"offline: {ex.Message}";
+                LlmModelCount = 0;
+            });
         }
     }
-    private async Task MonitorAsync()
+
+    private async Task MonitorAsync(CancellationToken cancellationToken)
     {
-        while (!_monitorCts.IsCancellationRequested)
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                await CheckHealthAsync(_monitorCts.Token).ConfigureAwait(false);
+                await CheckHealthAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (_monitorCts.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return; // app shutting down.
+                return;
             }
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), _monitorCts.Token).ConfigureAwait(false);
+                if (!await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                    return;
             }
-            catch (OperationCanceledException) when (_monitorCts.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return; // app shutting down.
+                return;
             }
         }
     }
+
     private static int CountModels(string body)
     {
         try
@@ -243,13 +334,13 @@ public partial class RuntimeDoctorViewModel : ObservableObject, IDisposable
         return 0;
     }
 
-    /// <summary>Stops the periodic health poll and telemetry pump.</summary>
-    public void StopMonitoring() => _monitorCts.Cancel();
-
     /// <summary>Stops the monitor and releases the LLM HttpClient.</summary>
     public void Dispose()
     {
-        _monitorCts.Dispose();
+        if (_disposed)
+            return;
+        _disposed = true;
+        StopMonitoring();
         _llmHttp?.Dispose();
     }
 }

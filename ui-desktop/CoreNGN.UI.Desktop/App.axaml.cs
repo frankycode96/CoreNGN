@@ -25,7 +25,7 @@ public partial class App : Avalonia.Application
     {
         if (this.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var daemonUri = new Uri(Environment.GetEnvironmentVariable("CORENGN_DAEMON_URL") ?? "http://127.0.0.1:8766");
+            var daemonUri = BackendManager.GetDefaultDaemonUri();
             var splashView = new SplashScreenView();
             var splashWindow = new Window
             {
@@ -62,7 +62,10 @@ public partial class App : Avalonia.Application
                     _client = new CoreNgnApiClient(http, daemonUri);
 
                     var llmBaseUrl = Environment.GetEnvironmentVariable("CORENGN_LLM_URL");
-                    var mainVm = new MainViewModel(_client, string.IsNullOrWhiteSpace(llmBaseUrl) ? null : llmBaseUrl);
+                    var mainVm = new MainViewModel(
+                        _client,
+                        string.IsNullOrWhiteSpace(llmBaseUrl) ? null : llmBaseUrl,
+                        AvaloniaUiDispatcher.Instance);
 
                     var mainWindow = new MainWindow { DataContext = mainVm };
                     desktop.MainWindow = mainWindow;

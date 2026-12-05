@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace CoreNGN.UI.Core.Models;
 
 /// <summary>A declarative fact row from <c>GET /memory/facts</c>.</summary>
@@ -96,7 +98,16 @@ public sealed record PruneRequest
     public bool DryRun { get; set; }
 }
 
-/// <summary><c>GET /memory/explain</c> — hybrid retrieval explanation report.</summary>
+/// <summary><c>POST /memory/explain</c> — request payload for hybrid retrieval explanation.</summary>
+public sealed record ExplainRequest
+{
+    public string Query { get; init; } = "";
+
+    [JsonPropertyName("top_k")]
+    public int TopK { get; init; } = 8;
+}
+
+/// <summary><c>GET|POST /memory/explain</c> — hybrid retrieval explanation report.</summary>
 public sealed record ExplainResponse
 {
     public string Query { get; init; } = "";

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.21.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "corengn-kernel"
+version = "0.1.0"
+description = "Shared local-first infrastructure primitives (SQLite WAL pool, SSE ring event bus, local LLM client, and daemon HTTP/SSRF security guards)."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "CoreNGN Systems Architecture" }
+]
+dependencies = [
+    "numpy>=1.26.0,<3.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "fastapi>=0.115.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0,<9.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/corengn_kernel"]

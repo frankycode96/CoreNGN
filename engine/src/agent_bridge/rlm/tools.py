@@ -9,11 +9,27 @@ Implements deterministic, zero-LLM-overhead RLM inspection primitives inspired b
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+_EXCLUDED_WALK_DIRS: frozenset[str] = frozenset(
+    {
+        ".venv",
+        "venv",
+        "node_modules",
+        ".git",
+        "__pycache__",
+        "bin",
+        "obj",
+        ".tox",
+        ".mypy_cache",
+        ".pytest_cache",
+    }
+)
 
 
 class RLMPeekResult(BaseModel):
@@ -111,8 +127,19 @@ class RLMWorkspaceToolkit:
             if sp and sp.exists() and sp.is_file():
                 target_files.append((rel_path, sp))
         else:
-            for p in sorted(self.repo_root.rglob("*.py"))[:40]:
-                if ".venv" in p.parts or "__pycache__" in p.parts or ".git" in p.parts:
+            candidates: list[Path] = []
+            for root, dirs, files in os.walk(self.repo_root):
+                dirs[:] = sorted(
+                    d
+                    for d in dirs
+                    if d not in _EXCLUDED_WALK_DIRS and not d.startswith(".venv")
+                )
+                root_path = Path(root)
+                for fname in sorted(files):
+                    if fname.endswith(".py"):
+                        candidates.append(root_path / fname)
+            for p in sorted(candidates)[:40]:
+                if any(part in _EXCLUDED_WALK_DIRS for part in p.relative_to(self.repo_root).parts):
                     continue
                 rel = str(p.relative_to(self.repo_root))
                 target_files.append((rel, p))

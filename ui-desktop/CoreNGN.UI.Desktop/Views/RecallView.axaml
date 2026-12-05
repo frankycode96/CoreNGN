@@ -3,6 +3,24 @@
              x:Class="CoreNGN.UI.Desktop.Views.RecallView">
 
   <DockPanel Margin="12">
+    <!-- Loading indicator -->
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="3" Margin="0,0,0,6" />
+
+    <!-- Error banner -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding HasError}"
+            Background="#FF3A1219"
+            BorderBrush="#FFE5484D"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,6"
+            Margin="0,0,0,8">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" Padding="8,2" FontSize="11" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFFFB2B6" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
     <!-- Toolbar: query box, branch selector, search button -->
     <Border DockPanel.Dock="Top" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
       <StackPanel Orientation="Horizontal" Spacing="8">
@@ -50,7 +68,15 @@
     <!-- Recalled items grid + context payload preview -->
     <Border Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
       <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="Recalled items (hybrid: RRF + BM25 + vector + recency)" FontWeight="SemiBold" Padding="8,6" />
+        <DockPanel DockPanel.Dock="Top" Margin="8,6">
+          <TextBlock DockPanel.Dock="Right"
+                     IsVisible="{Binding IsEmpty}"
+                     Text="No recalled items yet — enter a query and press Recall."
+                     Foreground="{StaticResource TokenTextSecondary}"
+                     FontStyle="Italic"
+                     FontSize="12" />
+          <TextBlock Text="Recalled items (hybrid: RRF + BM25 + vector + recency)" FontWeight="SemiBold" />
+        </DockPanel>
 
         <!-- Context payload preview -->
         <Border DockPanel.Dock="Bottom" Height="140" Background="#FF171722" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1,0,0,0">

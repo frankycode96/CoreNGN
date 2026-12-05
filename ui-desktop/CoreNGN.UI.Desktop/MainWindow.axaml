@@ -7,7 +7,8 @@
         Background="{StaticResource TokenBg}"
         Foreground="{StaticResource TokenTextPrimary}">
 
-  <!-- Global workspace keybindings (Phase D): Ctrl+1..4 navigate tabs, Ctrl+P pins/unpins the selected memory, Delete forgets it. -->
+  <!-- Global workspace keybindings: Ctrl+1..4 navigate tabs, Ctrl+P pins/unpins the selected memory.
+       (Dangerous global Delete keybindings removed so typing Delete in TextBoxes never deletes memories.) -->
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+Oem1" Command="{Binding NavigateToCommand}" CommandParameter="0" />
     <KeyBinding Gesture="Ctrl+D1" Command="{Binding NavigateToCommand}" CommandParameter="0" />
@@ -17,15 +18,13 @@
     <KeyBinding Gesture="Ctrl+D3" Command="{Binding NavigateToCommand}" CommandParameter="2" />
     <KeyBinding Gesture="Ctrl+Oem4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
     <KeyBinding Gesture="Ctrl+D4" Command="{Binding NavigateToCommand}" CommandParameter="3" />
-    <!-- Pin / unpin the selected memory (Memory Vault tab). -->
+    <KeyBinding Gesture="Ctrl+Oem5" Command="{Binding NavigateToCommand}" CommandParameter="4" />
+    <KeyBinding Gesture="Ctrl+D5" Command="{Binding NavigateToCommand}" CommandParameter="4" />
     <KeyBinding Gesture="Ctrl+P" Command="{Binding MemoryVault.PinCommand}" />
-    <!-- Forget the selected memory (confirmation handled by the viewmodel status flow). -->
-    <KeyBinding Gesture="Delete" Command="{Binding MemoryVault.ForgetCommand}" />
-    <KeyBinding Gesture="Ctrl+Delete" Command="{Binding MemoryVault.ForgetCommand}" />
   </Window.KeyBindings>
 
   <DockPanel>
-    <!-- Top status bar: daemon indicator, active branch, zero-VRAM badge -->
+    <!-- Top status bar: daemon Connected/Offline badge, active branch, zero-VRAM badge -->
     <Border DockPanel.Dock="Top" Padding="12,8" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="0,0,0,1">
       <DockPanel>
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Spacing="6">
@@ -35,9 +34,12 @@
           </Border>
         </StackPanel>
 
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <!-- Daemon connection status indicator -->
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <!-- Daemon connection status indicator & Connected/Offline badge -->
           <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{Binding IsDaemonHealthy, Converter={StaticResource HealthBrush}}" />
+          <Border Background="#FF252538" CornerRadius="4" Padding="6,2">
+            <TextBlock Text="{Binding ConnectionBadgeText}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+          </Border>
           <TextBlock Text="{Binding DaemonStatusText}" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" />
 
           <Border Width="1" Background="{StaticResource TokenBorder}" Margin="8,0" VerticalAlignment="Center" />
@@ -49,7 +51,20 @@
       </DockPanel>
     </Border>
 
-    <!-- Left navigation rail + main content area -->
+    <!-- Global Error Banner (visible when daemon is unreachable or reports an error) -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding HasError}"
+            Background="#FF3A1219"
+            BorderBrush="#FFE5484D"
+            BorderThickness="0,0,0,1"
+            Padding="12,6">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" Padding="8,2" FontSize="11" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFFFB2B6" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
+    <!-- Main tab content area -->
     <TabControl SelectedIndex="{Binding SelectedTabIndex}" Padding="8">
       <TabItem Header="Tracer">
         <views:TracerCanvasView DataContext="{Binding Tracer}" />
@@ -62,6 +77,9 @@
       </TabItem>
       <TabItem Header="Recall">
         <views:RecallView DataContext="{Binding Recall}" />
+      </TabItem>
+      <TabItem Header="Code Graph">
+        <views:GraphExplorerView DataContext="{Binding CodeGraph}" />
       </TabItem>
     </TabControl>
   </DockPanel>

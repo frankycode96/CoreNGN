@@ -1,0 +1,228 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="CoreNGN.UI.Desktop.Views.GraphExplorerView">
+
+  <DockPanel Margin="12">
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" IsVisible="{Binding IsLoading}" Height="3" Margin="0,0,0,6" />
+
+    <!-- Error banner -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding HasError}"
+            Background="#FF3A1219"
+            BorderBrush="#FFE5484D"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,6"
+            Margin="0,0,0,8">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" Padding="8,2" FontSize="11" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFFFB2B6" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
+    <!-- Toolbar: repo selector/path, index, search, interactive HTML -->
+    <Border DockPanel.Dock="Top" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8">
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="Auto,230,*,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Column="0" Text="Repo:" VerticalAlignment="Center" Foreground="{StaticResource TokenTextSecondary}" Margin="0,0,6,0" />
+          <ComboBox Grid.Column="1" ItemsSource="{Binding IndexedRepos}" SelectedItem="{Binding SelectedRepo}" Height="32" Margin="0,0,6,0" HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding DisplayName}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBox Grid.Column="2" Height="32" Watermark="/home/franco/Progetti/CoreNGN" Text="{Binding RepoPathInput}" Margin="0,0,6,0" />
+          <Button Grid.Column="3" Content="Browse…" Click="OnBrowseFolderClick" Height="32" Padding="12,0" VerticalContentAlignment="Center" Margin="0,0,6,0" />
+          <Button Grid.Column="4" Content="Refresh" ToolTip.Tip="Refresh status" Command="{Binding LoadStatusCommand}" Height="32" Padding="12,0" VerticalContentAlignment="Center" Margin="0,0,6,0" />
+          <Button Grid.Column="5" Content="Index Repo" Command="{Binding IndexRepoCommand}" Height="32" Padding="12,0" VerticalContentAlignment="Center" Margin="0,0,8,0" />
+          <Border Grid.Column="6" Background="#FF252538" CornerRadius="4" Padding="10,6" VerticalAlignment="Center">
+            <TextBlock Text="{Binding StateLabel}" FontSize="11" FontWeight="Bold" />
+          </Border>
+        </Grid>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="{Binding DeleteButtonLabel}" Command="{Binding DeleteRepoCommand}" Height="32" Padding="14,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+          <Button Content="{Binding PurgeButtonLabel}" Command="{Binding PurgeAllCommand}" Height="32" Padding="14,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+          <Button Content="Open Interactive HTML" Command="{Binding OpenInteractiveGraphCommand}" Height="32" Padding="14,0" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+        </StackPanel>
+
+        <Grid ColumnDefinitions="*,Auto,*,Auto,*,Auto">
+          <TextBox Grid.Column="0" Height="32" Watermark="Search symbol or file…" Text="{Binding SearchQuery}" Margin="0,0,6,0" />
+          <Button Grid.Column="1" Content="Search Graph" Command="{Binding SearchCommand}" Height="32" Padding="12,0" VerticalContentAlignment="Center" Margin="0,0,14,0" />
+          <TextBox Grid.Column="2" Height="32" Watermark="From symbol…" Text="{Binding PathFromNode}" Margin="0,0,6,0" />
+          <TextBox Grid.Column="4" Height="32" Watermark="To symbol…" Text="{Binding PathToNode}" Margin="0,0,6,0" />
+          <Button Grid.Column="5" Content="Find Path A→B" Command="{Binding FindPathCommand}" Height="32" Padding="12,0" VerticalContentAlignment="Center" />
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <Expander DockPanel.Dock="Top" Header="Registered Projects" Expanded="OnProjectsExpanded"
+              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,0,8">
+      <StackPanel Spacing="8">
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding ProjectBusy}" Height="3" />
+        <StackPanel Spacing="8" IsEnabled="{Binding !ProjectBusy}">
+          <Grid ColumnDefinitions="*,Auto">
+            <ComboBox ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject}"
+                      PlaceholderText="Select registered project" Height="32" HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="Registered projects">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel>
+                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Foreground="{StaticResource TokenTextSecondary}" FontSize="11">
+                      <Run Text="{Binding AvailabilityLabel}" /><Run Text=" · " /><Run Text="{Binding GraphStateLabel}" />
+                    </TextBlock>
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshProjectsCommand}" Height="32" Margin="8,0,0,0" />
+          </Grid>
+          <TextBox Text="{Binding ProjectNameInput}" Watermark="Project name (for registration)"
+                   AutomationProperties.Name="Project name" Height="32" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox Text="{Binding ProjectRootInput}" Watermark="Project folder or new location"
+                     AutomationProperties.Name="Project folder or new location" Height="32" />
+            <Button Grid.Column="1" Content="Browse…" Click="OnBrowseProjectFolderClick" Height="32" Margin="8,0,0,0" />
+          </Grid>
+          <WrapPanel Orientation="Horizontal">
+            <Button Content="Register Project" Command="{Binding RegisterProjectCommand}" Height="32" Margin="0,0,8,4" />
+            <Button Content="Move Selected Project…" Command="{Binding MoveProjectCommand}" Height="32" Margin="0,0,0,4" />
+          </WrapPanel>
+          <StackPanel IsVisible="{Binding HasProjectMovePrompt}" Spacing="6">
+            <TextBlock Text="{Binding ProjectMovePrompt}" TextWrapping="Wrap" />
+            <WrapPanel Orientation="Horizontal">
+              <Button Content="Confirm Move" Command="{Binding ConfirmProjectMoveCommand}" Height="32" Margin="0,0,8,4" />
+              <Button Content="Cancel" Command="{Binding CancelProjectMoveCommand}" Height="32" Margin="0,0,0,4" />
+            </WrapPanel>
+          </StackPanel>
+        </StackPanel>
+        <TextBlock Text="{Binding ProjectStatus}" TextWrapping="Wrap" Foreground="{StaticResource TokenTextSecondary}" />
+      </StackPanel>
+    </Expander>
+
+    <!-- Footer status bar -->
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <TextBlock DockPanel.Dock="Left" Text="{Binding StatusMessage}" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+      <TextBlock DockPanel.Dock="Right" Text="{Binding IndexProgressText}" Foreground="{StaticResource TokenAccent}" VerticalAlignment="Center" />
+    </DockPanel>
+
+    <!-- Main 2-column inspector -->
+    <Grid ColumnDefinitions="0.95*,8,1.5*">
+      <!-- Left: virtualized search hits + path A→B steps -->
+      <Grid Grid.Column="0" RowDefinitions="*,8,0.55*">
+        <Border Grid.Row="0" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Matching Symbols" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding SearchResults}" SelectedItem="{Binding SelectedNode}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="2" Margin="0,2">
+                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Foreground="{StaticResource TokenTextSecondary}" FontSize="11" TextTrimming="CharacterEllipsis">
+                      <Run Text="{Binding Kind}" /><Run Text=" · " /><Run Text="{Binding Location}" />
+                    </TextBlock>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Row="2" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding PathSummary, FallbackValue='Shortest Path A→B'}" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding PathSteps}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock FontSize="11" TextWrapping="Wrap">
+                    <Run Text="{Binding Src}" /><Run Text=" --[" /><Run Text="{Binding Relation}" /><Run Text="]--> " /><Run Text="{Binding Dst}" />
+                  </TextBlock>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- Right: Selected node details with 3 virtualized lists (Uses / Used By / Impact) -->
+      <Grid Grid.Column="2" ColumnDefinitions="*,8,*,8,*">
+        <Border Grid.Column="0" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Uses (Outgoing)" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding UsesNodes}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,2">
+                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Location}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Column="2" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Used By (Incoming)" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding UsedByNodes}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,2">
+                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Location}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Column="4" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Padding="8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Blast Radius (Impact)" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding ImpactNodes}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,2">
+                    <TextBlock Text="{Binding Node.Label}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock FontSize="10" Foreground="{StaticResource TokenTextSecondary}" TextTrimming="CharacterEllipsis">
+                      <Run Text="depth " /><Run Text="{Binding Depth}" /><Run Text=" via " /><Run Text="{Binding ViaRelation}" />
+                    </TextBlock>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

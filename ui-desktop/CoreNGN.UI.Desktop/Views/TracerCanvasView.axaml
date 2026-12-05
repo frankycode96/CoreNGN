@@ -4,6 +4,24 @@
              x:Class="CoreNGN.UI.Desktop.Views.TracerCanvasView">
 
   <DockPanel Margin="12">
+    <!-- Loading bar -->
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="3" Margin="0,0,0,6" />
+
+    <!-- Error banner -->
+    <Border DockPanel.Dock="Top"
+            IsVisible="{Binding HasError}"
+            Background="#FF3A1219"
+            BorderBrush="#FFE5484D"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="10,6"
+            Margin="0,0,0,8">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissErrorCommand}" Padding="8,2" FontSize="11" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFFFB2B6" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </DockPanel>
+    </Border>
+
     <!-- Time-travel inspection drawer (Phase D): visible only while a thread is intercepted. -->
     <Border DockPanel.Dock="Top" IsVisible="{Binding IsIntercepted}" Background="{StaticResource TokenSurface}" BorderBrush="#FFF2B34E" BorderThickness="2" CornerRadius="8" Padding="10" Margin="0,0,0,10">
       <DockPanel>
@@ -28,7 +46,6 @@
           <Border Grid.Column="0" Background="#FF14141C" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
             <DockPanel>
               <TextBlock DockPanel.Dock="Top" Text="Candidate draft (editable)" Padding="8,6" Foreground="{StaticResource TokenTextSecondary}" FontSize="12" />
-              <!-- Draft text is synchronized two-way in code-behind (AvaloniaEdit.TextEditor has no bindable Text property). -->
               <ed:TextEditor x:Name="DraftEditor"
                               Margin="8"
                               ShowLineNumbers="True"
@@ -37,7 +54,6 @@
                               FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
                               FontSize="13">
                 <ed:TextEditor.KeyBindings>
-                  <!-- Ctrl+Enter inside the drawer: quick Approve & Resume. -->
                   <KeyBinding Gesture="Ctrl+Enter" Command="{Binding ApproveAndResumeCommand}" />
                 </ed:TextEditor.KeyBindings>
               </ed:TextEditor>
@@ -68,13 +84,66 @@
       </DockPanel>
     </Border>
 
-    <!-- Event log below the canvas -->
-    <Border DockPanel.Dock="Bottom" Height="200" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6">
-      <DockPanel>
-        <TextBlock DockPanel.Dock="Top" Text="Event log (newest last)" Margin="8,6" Foreground="{StaticResource TokenTextSecondary}" />
-        <ListBox ItemsSource="{Binding EventLog}" Padding="4" />
-      </DockPanel>
-    </Border>
+    <!-- Bottom section: Time-Travel History & Snapshot Inspector + Live Event Log -->
+    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,*" Height="230">
+      <!-- Time-Travel branch & episode snapshot inspector -->
+      <Border Grid.Column="0" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Margin="0,0,6,0" Padding="8">
+        <DockPanel DataContext="{Binding TimeTravel}">
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+            <TextBlock Text="Time-Travel Snapshots" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <ComboBox Width="140" ItemsSource="{Binding Branches}" SelectedItem="{Binding SelectedBranch}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding GitBranch}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Content="Load History" Command="{Binding RefreshHistoryCommand}" Padding="8,3" FontSize="12" />
+            <Button Content="Merge → main" Command="{Binding MergeBranchCommand}" Padding="8,3" FontSize="12" />
+          </StackPanel>
+
+          <TextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" FontSize="11" Foreground="{StaticResource TokenTextSecondary}" Margin="0,4,0,0" />
+
+          <Grid ColumnDefinitions="180,*">
+            <ListBox Grid.Column="0" ItemsSource="{Binding Snapshots}" SelectedItem="{Binding SelectedSnapshot}" Margin="0,0,6,0">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Task}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding QualityScore, StringFormat='score {0:0.00}'}" FontSize="10" Foreground="{StaticResource TokenTextSecondary}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Border Grid.Column="1" Background="#FF14141C" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="4" Padding="6">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="{Binding InspectedTask}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+                <TextBox IsReadOnly="True" Text="{Binding InspectedArtifact}" Watermark="(select an episode snapshot to inspect artifact state)" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" AcceptsReturn="True" TextWrapping="Wrap" />
+              </DockPanel>
+            </Border>
+          </Grid>
+        </DockPanel>
+      </Border>
+
+      <!-- Event log below the canvas -->
+      <Border Grid.Column="1" Background="{StaticResource TokenSurface}" BorderBrush="{StaticResource TokenBorder}" BorderThickness="1" CornerRadius="6" Margin="6,0,0,0">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="8,6">
+            <Button DockPanel.Dock="Right" Content="⏸ Intercept Thread" Command="{Binding InterceptActiveThreadCommand}" Padding="8,2" FontSize="11" />
+            <TextBlock Text="Event log (newest last)" Foreground="{StaticResource TokenTextSecondary}" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Top"
+                     IsVisible="{Binding IsEmpty}"
+                     Text="No pipeline events received yet."
+                     Foreground="{StaticResource TokenTextSecondary}"
+                     FontStyle="Italic"
+                     FontSize="12"
+                     Margin="8,2" />
+          <ListBox ItemsSource="{Binding EventLog}" Padding="4" />
+        </DockPanel>
+      </Border>
+    </Grid>
 
     <!-- 4-node DAG canvas: Context_Loader → SubWorker_Node → System1_Gatekeeper → Episodic_Consolidator -->
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,32,0,16" Spacing="28">

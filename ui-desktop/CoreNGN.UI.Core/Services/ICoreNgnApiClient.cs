@@ -8,7 +8,7 @@ namespace CoreNGN.UI.Core.Services;
 /// </summary>
 public interface ICoreNgnApiClient : IAsyncDisposable
 {
-    /// <summary>Base address of the running daemon (e.g. http://127.0.0.1:8765).</summary>
+    /// <summary>Base address of the running daemon (e.g. http://127.0.0.1:8766).</summary>
     Uri BaseUri { get; }
 
     // ------------------------------------------------------------------
@@ -51,6 +51,10 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     /// <summary><c>GET /memory/explain</c> — hybrid retrieval explanation with per-candidate score breakdowns.</summary>
     Task<ExplainResponse> ExplainAsync(string query, int topK = 8, CancellationToken cancellationToken = default);
 
+    /// <summary><c>POST /memory/explain</c> — POST variant of hybrid retrieval explanation.</summary>
+    Task<ExplainResponse> ExplainPostAsync(string query, int topK = 8, CancellationToken cancellationToken = default) =>
+        ExplainAsync(query, topK, cancellationToken);
+
     // ------------------------------------------------------------------
     // Git branch scoping
     // ------------------------------------------------------------------
@@ -81,7 +85,7 @@ public interface ICoreNgnApiClient : IAsyncDisposable
     /// <summary>
     /// Live tracer event channel over the SSE variant (<c>/ws/tracer/sse</c>).
     /// Automatically reconnects with exponential backoff; on each reconnect the daemon's
-    /// ring-buffer replay is re-delivered (deduplicated by sequence number).
+    /// ring-buffer replay is re-delivered (deduplicated by sequence number, resetting when the daemon restarts).
     /// </summary>
     IAsyncEnumerable<TracerEvent> TracerStream(CancellationToken cancellationToken);
 
@@ -99,6 +103,32 @@ public interface ICoreNgnApiClient : IAsyncDisposable
 
     /// <summary>Sends a client command over the tracer WebSocket (ping / intercept / resume).</summary>
     Task SendCommandAsync(WsCommand command, CancellationToken cancellationToken = default);
+
+    // ------------------------------------------------------------------
+    // Code Graph
+    // ------------------------------------------------------------------
+
+    Task<List<ProjectDto>> ListProjectsAsync(CancellationToken cancellationToken = default);
+    Task<ProjectDto> RegisterProjectAsync(RegisterProjectRequest request, CancellationToken cancellationToken = default);
+    Task<ProjectDto> MoveProjectAsync(string id, MoveProjectRequest request, CancellationToken cancellationToken = default);
+
+    Task<GraphStatusResponse> GetGraphStatusAsync(CancellationToken cancellationToken = default);
+
+    Task<GraphIndexResponse> IndexGraphRepoAsync(GraphIndexRequest request, CancellationToken cancellationToken = default);
+
+    Task<GraphSearchResponse> SearchGraphAsync(string? repo, string query, int limit = 30, CancellationToken cancellationToken = default);
+
+    Task<GraphNeighborsResponse> GetGraphNeighborsAsync(string? repo, string node, int depth = 1, string direction = "both", int limit = 200, CancellationToken cancellationToken = default);
+
+    Task<GraphPathResponse> FindGraphPathAsync(string? repo, string fromNode, string toNode, int maxDepth = 6, CancellationToken cancellationToken = default);
+
+    Task<GraphImpactResponse> GetGraphImpactAsync(string? repo, string node, int depth = 4, CancellationToken cancellationToken = default);
+
+    Task<GraphExportHtmlResponse> ExportGraphHtmlAsync(string? repo, CancellationToken cancellationToken = default);
+
+    Task<GraphDeleteResponse> DeleteGraphRepoAsync(string repo, CancellationToken cancellationToken = default);
+
+    Task<GraphPurgeResponse> PurgeAllGraphsAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Raised when an HTTP call returns a non-2xx status.</summary>
