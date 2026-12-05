@@ -43,7 +43,7 @@ from agent_bridge.memory.declarative import (
     PinnedMemoryError,
 )
 from agent_bridge.memory.engine import LocalMemoryEngine
-from agent_bridge.memory.episodic import EpisodicMemoryStore, compute_recency_decay
+from agent_bridge.memory.episodic import EpisodicMemoryStore, compute_recency_decay, manual_recall_tokens
 from agent_bridge.memory.injector import estimate_tokens
 
 # ---------------------------------------------------------------------------
@@ -52,6 +52,25 @@ from agent_bridge.memory.injector import estimate_tokens
 
 #: Hard recall ceiling: responses are strictly < 300 tokens.
 RECALL_TOKEN_CEILING = 299
+
+def _minimum_query_matches(terms: set[str]) -> int:
+    # A single shared word is weak evidence for a longer, multi-topic query.
+    return 2 if len(terms) >= 4 else 1
+
+
+def _query_match_count(terms: set[str], text: str) -> int:
+    return len(terms & set(manual_recall_tokens(text)))
+
+
+def _unique_content(items: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    unique: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key = " ".join(item["content"].split())
+        unique.setdefault(key, item)
+        if len(unique) >= limit:
+            break
+    return list(unique.values())
+
 
 _THINK_BLOCK_RE = re.compile(
     r"<\s*(?:think|thinking)\s*>(.*?)</\s*(?:think|thinking)\s*>",
@@ -299,7 +318,8 @@ class CoreNGNServerContext:
     # ------------------------------------------------------------------
 
     def _search_declarative(
-        self, query: str, target_repo: str, branches: list[str], limit: int
+        self, query: str, target_repo: str, branches: list[str], limit: int,
+        *, evidence_terms: set[str] | None = None, exact_memory_scope: bool = False,
     ) -> list[dict[str, Any]]:
         """Branch-scoped declarative fact search with taxonomy-weighted token scoring."""
         now_dt = datetime.now(timezone.utc)
@@ -307,17 +327,19 @@ class CoreNGNServerContext:
 
         with self.engine.connection() as conn:
             placeholders = ", ".join("?" for _ in branches)
+            repo_fallback = "" if exact_memory_scope else " OR repo_identifier IN ('global', 'omp', 'workspace:default')"
+            branch_fallback = "" if exact_memory_scope else " OR git_branch IN ('main', 'master', 'default', 'global')"
             rows = conn.execute(
                 f"""
                 SELECT id, repo_identifier, git_branch, category, key, value_json,
                        memory_type, pinned, access_count, expires_at, updated_at
                 FROM declarative_facts
-                WHERE (repo_identifier = ? OR repo_identifier IN ('global', 'omp', 'workspace:default'))
-                  AND (git_branch IN ({placeholders}) OR git_branch IN ('main', 'master', 'default', 'global'))
+                WHERE (repo_identifier = ?{repo_fallback})
+                  AND (git_branch IN ({placeholders}){branch_fallback})
                 ORDER BY pinned DESC, updated_at DESC, id DESC
                 LIMIT ?;
                 """,
-                [target_repo, *branches, max(limit * 4, 40)],
+                [target_repo, *branches, -1 if evidence_terms is not None else max(limit * 4, 40)],
             ).fetchall()
 
         query_tokens = {tok.lower() for tok in re.split(r"[^a-zA-Z0-9_]+", query) if len(tok) >= 2}
@@ -340,7 +362,12 @@ class CoreNGNServerContext:
                 except ValueError:
                     pass
             haystack = f"{row['category']} {row['key']} {row['value_json']}".lower()
-            matches = sum(1 for tok in query_tokens if tok in haystack)
+            if evidence_terms is not None:
+                matches = _query_match_count(evidence_terms, haystack)
+                if matches < _minimum_query_matches(evidence_terms):
+                    continue
+            else:
+                matches = sum(1 for tok in query_tokens if tok in haystack)
             recency_bonus = 1.0 / (1.0 + idx * 0.1)
             pin_bonus = 2.0 if pinned_int else 0.0
             tax_bonus = type_weights.get(str(row["memory_type"]), 0.2)
@@ -349,7 +376,7 @@ class CoreNGNServerContext:
             scored.append((score, -idx, dict(row)))
 
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return [row for _, _, row in scored[:limit]]
+        return [row for _, _, row in (scored if evidence_terms is not None else scored[:limit])]
 
     def _map_fact_to_mental_model(self, category: str, memory_type: str) -> OmpMentalModelType:
         """Map a CoreNGN declarative record onto the OMP Mental Model taxonomy."""
@@ -370,6 +397,7 @@ class CoreNGNServerContext:
         limit: int = 10,
         include_code_context: bool = False,
         code_context_repo: Optional[str] = None,
+        *, require_query_evidence: bool = False, exact_memory_scope: bool = False,
     ) -> OmpRecallResponse:
         """Hybrid recall mapped onto OMP Mental Models with a strict < 300 token ceiling."""
         started = time.perf_counter()
@@ -382,7 +410,10 @@ class CoreNGNServerContext:
         active_branch = branches[0] if branches else "default"
 
         # -- Declarative tier (taxonomy-weighted token scoring) -------------
-        decl_rows = self._search_declarative(query, target_repo, branches, limit=limit)
+        terms = set(manual_recall_tokens(query)) if require_query_evidence else None
+        decl_rows = self._search_declarative(
+            query, target_repo, branches, limit=limit, evidence_terms=terms, exact_memory_scope=exact_memory_scope,
+        )
         decl_items: list[tuple[float, dict[str, Any]]] = []
         for row in decl_rows:
             raw_value = str(row["value_json"])
@@ -408,8 +439,12 @@ class CoreNGNServerContext:
         decl_items.sort(key=lambda pair: (pair[1]["score"], -pair[1]["id"]), reverse=True)
 
         # -- Episodic tier (hybrid FTS5 BM25 + vec_episodic + RRF k=60) --
+        episode_limit = max(4, limit // 2)
         episodes = self.episodic.retrieve_hybrid(
-            query=query, top_k=max(4, limit // 2), git_branch=git_branch, repo_identifier=target_repo
+            query=query, top_k=episode_limit, git_branch=git_branch, repo_identifier=target_repo,
+            query_evidence=(
+                lambda text: _query_match_count(terms, text) >= _minimum_query_matches(terms)
+            ) if terms is not None else None,
         )
         ep_items: list[dict[str, Any]] = []
         for ep in episodes:
@@ -437,7 +472,11 @@ class CoreNGNServerContext:
             trial = "\n".join([*lines, *candidate_lines, footer])
             return estimate_tokens(trial) <= ceiling
 
-        for _, decl in decl_items:
+        declarations = [decl for _, decl in decl_items]
+        if require_query_evidence:
+            declarations = _unique_content(declarations, limit)
+
+        for decl in declarations:
             line = f"- [{decl['mental_model'].value}] {decl['key_or_task']}"
             if _fits([line]):
                 lines.append(line)
@@ -573,7 +612,9 @@ class CoreNGNServerContext:
     # Retain: System-1 gated ingestion into SQLite WAL tiers
     # ------------------------------------------------------------------
 
-    def retain(self, request: OmpRetainRequest) -> OmpRetainResponse:
+    def retain(
+        self, request: OmpRetainRequest, *, exact_graph_scope: bool = False, graph_scope: str | None = None,
+    ) -> OmpRetainResponse:
         """Ingest an OMP conversation turn / FSM artifact with System-1 gating & AST sandbox enforcement."""
         # -- 1. Assemble payload text (each source cleaned individually) -----
         parts: list[str] = []
@@ -797,7 +838,7 @@ class CoreNGNServerContext:
             tier = "episodic"
 
         self.record_operation()
-        if record_id > 0 and self.graph_service is not None:
+        if record_id > 0 and self.graph_service is not None and (not exact_graph_scope or graph_scope):
             try:
                 link_source = cleaned_text or raw_text
                 if tier == "declarative":
@@ -806,7 +847,9 @@ class CoreNGNServerContext:
                         link_source = f"{request.key or ''} {val_str} {link_source}".strip()
                 if link_source:
                     self.graph_service.link_memory_text(
-                        int(record_id), tier, link_source, repo_hint=target_repo
+                        int(record_id), tier, link_source,
+                        repo_hint=graph_scope if exact_graph_scope else target_repo,
+                        exact_scope=exact_graph_scope,
                     )
             except Exception:
                 pass

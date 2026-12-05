@@ -32,6 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_bridge.memory.git_context import resolve_git_context
 from corengn.api.schemas import (
     OmpConversationTurn,
     OmpMentalModelType,
@@ -639,6 +640,30 @@ async def get_mental_model_history(
 # ---------------------------------------------------------------------------
 
 
+def _project_for_bank(request: Request, bank_id: str) -> dict | None:
+    """Use the reserved exact project ID form; ordinary bank names are literal."""
+    if re.fullmatch(r"project:[0-9a-f]{32}", bank_id) is None:
+        return None
+    project = request.app.state.project_registry.get_by_id(bank_id)
+    if project is None:
+        raise HTTPException(404, "Unknown project ID.")
+    if not project["available"] or not project["memory_scope"]:
+        raise HTTPException(409, "Project root or memory scope is unavailable.")
+    return project
+
+
+def _memory_target(request: Request, bank_id: str, body: dict) -> tuple[str, str | None, dict | None]:
+    project = _project_for_bank(request, bank_id)
+    if project is None:
+        return bank_id, None, None
+    branch = body.get("git_branch")
+    if branch is None:
+        branch = resolve_git_context(project["root"]).git_branch
+    elif not isinstance(branch, str) or not branch.strip():
+        raise HTTPException(422, "git_branch must be a non-empty string.")
+    return project["memory_scope"], branch.strip(), project
+
+
 @router.post("/{bank_id}/memories", status_code=status.HTTP_200_OK)
 async def retain_memories(
     bank_id: str,
@@ -652,6 +677,7 @@ async def retain_memories(
         body = {}
     if not isinstance(body, dict):
         body = {}
+    memory_scope, branch, project = _memory_target(request, bank_id, body)
 
     items_raw = body.get("items")
     if items_raw is None:
@@ -676,7 +702,7 @@ async def retain_memories(
             INSERT OR IGNORE INTO hindsight_banks (bank_id, reflect_mission, retain_mission, created_at, updated_at)
             VALUES (?, NULL, NULL, ?, ?);
             """,
-            (bank_id, now_iso, now_iso),
+            (memory_scope, now_iso, now_iso),
         )
 
     for item in items_raw:
@@ -711,7 +737,7 @@ async def retain_memories(
                     """,
                     (
                         str(doc_id),
-                        bank_id,
+                        memory_scope,
                         json.dumps(item_tags),
                         content,
                         json.dumps(metadata) if isinstance(metadata, dict) else "{}",
@@ -731,11 +757,16 @@ async def retain_memories(
                     )
                 ],
                 task=content[:200],
-                repo_identifier=bank_id,
+                repo_identifier=memory_scope,
+                git_branch=branch,
                 tags=item_tags,
                 auto_retain=True,
             )
-            resp = ctx.retain(retain_req)
+            resp = ctx.retain(
+                retain_req,
+                exact_graph_scope=project is not None,
+                graph_scope=project["graph_scope"] if project is not None else None,
+            )
             retained_records.append(
                 {
                     "retained": resp.retained,
@@ -777,6 +808,7 @@ async def recall_memories(
         body = {}
     if not isinstance(body, dict):
         body = {}
+    memory_scope, branch, project = _memory_target(request, bank_id, body)
 
     query = str(body.get("query") or body.get("q") or "").strip()
     if not query:
@@ -811,15 +843,18 @@ async def recall_memories(
 
     resp = ctx.recall(
         query=query,
-        repo_identifier=bank_id,
+        repo_identifier=memory_scope,
+        git_branch=branch,
         mental_model_filter=mm_filter,
         max_tokens=max_tokens,
         limit=limit,
-        include_code_context=include_code_context,
-        code_context_repo=repo_hint,
+        include_code_context=include_code_context and (project is None or bool(project["graph_scope"])),
+        code_context_repo=repo_hint if project is None else project["graph_scope"],
+        exact_memory_scope=project is not None,
+        require_query_evidence=True,
     )
 
-    if not resp.items and not resp.context_payload and bank_id != ctx.engine.git_context.repo_identifier:
+    if project is None and not resp.items and not resp.context_payload and bank_id != ctx.engine.git_context.repo_identifier:
         resp_fallback = ctx.recall(
             query=query,
             repo_identifier=ctx.engine.git_context.repo_identifier,
@@ -828,6 +863,7 @@ async def recall_memories(
             limit=limit,
             include_code_context=include_code_context,
             code_context_repo=repo_hint,
+            require_query_evidence=True,
         )
         if resp_fallback.items:
             resp = resp_fallback
@@ -975,15 +1011,18 @@ async def reflect(
 @router.get("/{bank_id}/documents")
 async def list_documents(
     bank_id: str,
+    request: Request,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     ctx: CoreNGNServerContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     """List retained documents under bank scope."""
+    project = _project_for_bank(request, bank_id)
+    scope = project["memory_scope"] if project is not None else bank_id
     with ctx.engine.connection() as conn:
         total_row = conn.execute(
             "SELECT COUNT(*) AS cnt FROM hindsight_documents WHERE bank_id = ?;",
-            (bank_id,),
+            (scope,),
         ).fetchone()
         total = int(total_row["cnt"]) if total_row else 0
 
@@ -995,13 +1034,13 @@ async def list_documents(
             ORDER BY updated_at DESC
             LIMIT ? OFFSET ?;
             """,
-            (bank_id, limit, offset),
+            (scope, limit, offset),
         ).fetchall()
 
     items = [
         {
             "id": str(r["id"]),
-            "bank_id": str(r["bank_id"]),
+            "bank_id": bank_id,
             "tags": json.loads(r["tags_json"] or "[]"),
             "content": str(r["content"]),
             "metadata": json.loads(r["metadata_json"] or "{}"),
@@ -1017,9 +1056,12 @@ async def list_documents(
 async def get_document(
     bank_id: str,
     doc_id: str,
+    request: Request,
     ctx: CoreNGNServerContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     """Fetch a document by id."""
+    project = _project_for_bank(request, bank_id)
+    scope = project["memory_scope"] if project is not None else bank_id
     with ctx.engine.connection() as conn:
         row = conn.execute(
             """
@@ -1027,7 +1069,7 @@ async def get_document(
             FROM hindsight_documents
             WHERE bank_id = ? AND id = ?;
             """,
-            (bank_id, doc_id),
+            (scope, doc_id),
         ).fetchone()
 
     if row is None:
@@ -1038,7 +1080,7 @@ async def get_document(
 
     return {
         "id": str(row["id"]),
-        "bank_id": str(row["bank_id"]),
+        "bank_id": bank_id,
         "tags": json.loads(row["tags_json"] or "[]"),
         "content": str(row["content"]),
         "metadata": json.loads(row["metadata_json"] or "{}"),
@@ -1064,10 +1106,12 @@ async def update_document(
 
     tags = body.get("tags")
     now_iso = datetime.now(timezone.utc).isoformat()
+    project = _project_for_bank(request, bank_id)
+    scope = project["memory_scope"] if project is not None else bank_id
     with ctx.engine.connection() as conn:
         row = conn.execute(
             "SELECT id, tags_json FROM hindsight_documents WHERE bank_id = ? AND id = ?;",
-            (bank_id, doc_id),
+            (scope, doc_id),
         ).fetchone()
         if row is None:
             raise HTTPException(
@@ -1077,7 +1121,7 @@ async def update_document(
         new_tags = tags if isinstance(tags, list) else json.loads(row["tags_json"] or "[]")
         conn.execute(
             "UPDATE hindsight_documents SET tags_json = ?, updated_at = ? WHERE bank_id = ? AND id = ?;",
-            (json.dumps(new_tags), now_iso, bank_id, doc_id),
+            (json.dumps(new_tags), now_iso, scope, doc_id),
         )
 
     return {"ok": True, "id": doc_id, "bank_id": bank_id, "tags": new_tags}
@@ -1087,13 +1131,16 @@ async def update_document(
 async def delete_document(
     bank_id: str,
     doc_id: str,
+    request: Request,
     ctx: CoreNGNServerContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     """Delete a document."""
+    project = _project_for_bank(request, bank_id)
+    scope = project["memory_scope"] if project is not None else bank_id
     with ctx.engine.connection() as conn:
         cur = conn.execute(
             "DELETE FROM hindsight_documents WHERE bank_id = ? AND id = ?;",
-            (bank_id, doc_id),
+            (scope, doc_id),
         )
         deleted = cur.rowcount > 0
 

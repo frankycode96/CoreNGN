@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS kg_scopes (
     root TEXT NOT NULL UNIQUE,
     branch TEXT NOT NULL DEFAULT '',
     indexed_at TEXT,
+    index_started_at TEXT,
     files_count INTEGER NOT NULL DEFAULT 0,
     nodes_count INTEGER NOT NULL DEFAULT 0,
     edges_count INTEGER NOT NULL DEFAULT 0
@@ -129,6 +130,8 @@ class CodeGraphService:
             ensure_schema(conn)
             ensure_memory_links_schema(conn)
             conn.execute(SCOPES_DDL)
+            if not any(row[1] == "index_started_at" for row in conn.execute("PRAGMA table_info(kg_scopes)")):
+                conn.execute("ALTER TABLE kg_scopes ADD COLUMN index_started_at TEXT")
 
     @staticmethod
     def _resolve_storage_paths(memory_db_path: Path | str | None) -> tuple[str, Path, Path]:
@@ -311,12 +314,13 @@ class CodeGraphService:
                     indexed_at = datetime.now(timezone.utc).isoformat()
                     conn.execute(
                         """
-                        INSERT INTO kg_scopes(scope, root, branch, indexed_at, files_count, nodes_count, edges_count)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO kg_scopes(scope, root, branch, indexed_at, index_started_at, files_count, nodes_count, edges_count)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(scope) DO UPDATE SET
                             root = excluded.root,
                             branch = excluded.branch,
                             indexed_at = excluded.indexed_at,
+                            index_started_at = excluded.index_started_at,
                             files_count = excluded.files_count,
                             nodes_count = excluded.nodes_count,
                             edges_count = excluded.edges_count;
@@ -326,6 +330,7 @@ class CodeGraphService:
                             str(repo_root),
                             branch,
                             indexed_at,
+                            now_start,
                             report.total_files,
                             report.nodes_count,
                             report.edges_count,
@@ -653,12 +658,16 @@ class CodeGraphService:
         return None
 
     def link_memory_text(
-        self, record_id: int, tier: str, text: str, *, repo_hint: str | None = None
+        self, record_id: int, tier: str, text: str, *, repo_hint: str | None = None, exact_scope: bool = False,
     ) -> int:
         if not text or record_id <= 0:
             return 0
-        scope = self.resolve_scope_by_hint(repo_hint)
+        scope = repo_hint if exact_scope else self.resolve_scope_by_hint(repo_hint)
         with self.pool.connection() as conn:
+            if exact_scope and (not scope or not conn.execute(
+                "SELECT 1 FROM kg_scopes WHERE scope = ?", (scope,),
+            ).fetchone()):
+                return 0
             return link_memory_record(conn, record_id, tier, text, scope=scope)
 
     def resolve_code_context(

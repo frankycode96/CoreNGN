@@ -13,8 +13,9 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -27,6 +28,14 @@ from agent_bridge.memory.engine import (
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9_]{2,}")
 DEFAULT_RRF_K = 60
+_MANUAL_TOKEN_RE = re.compile(r"[^\W_]{2,}")
+_RECALL_STOP_WORDS = frozenset("a an and are as at be by for from in is it of on or that the to was what with".split())
+
+
+def manual_recall_tokens(text: str) -> list[str]:
+    """Return unique Unicode query terms in order, excluding common stop words."""
+    tokens = _MANUAL_TOKEN_RE.findall(unicodedata.normalize("NFC", text.lower()))
+    return list(dict.fromkeys(token for token in tokens if token not in _RECALL_STOP_WORDS))
 
 
 class EpisodicArtifact(BaseModel):
@@ -258,6 +267,8 @@ class EpisodicMemoryStore:
         repo_identifier: str | None = None,
         all_branches: bool = False,
         rrf_k: int = DEFAULT_RRF_K,
+        *,
+        query_evidence: Callable[[str], bool] | None = None,
     ) -> list[EpisodicArtifact]:
         """Hybrid retrieval fusing SQLite FTS5 BM25, `vec_episodic` (`vec0` + cosine fallback), and RRF (k=60).
 
@@ -279,16 +290,27 @@ class EpisodicMemoryStore:
 
         query_vec = self.embedder.embed(query)
         query_blob = serialize_f32_vector(query_vec)
-        fts_query = self._sanitize_fts5_query(query)
+        if query_evidence is None:
+            fts_queries = [self._sanitize_fts5_query(query)]
+        else:
+            terms = manual_recall_tokens(query)
+            # Bound each MATCH expression, not the set of searchable terms.
+            fts_queries = [
+                " OR ".join(f'"{term}"' for term in terms[start:start + 16])
+                for start in range(0, len(terms), 16)
+            ]
 
         candidate_limit = max(int(top_k) * 10, 50)
+        lexical_limit = -1 if query_evidence is not None else candidate_limit
         bm25_by_id: dict[int, float] = {}
         rows_by_id: dict[int, dict[str, Any]] = {}
         vec_sim_by_id: dict[int, float] = {}
 
         with self.engine.connection() as conn:
             # 1. Scoped BM25 lexical candidates from FTS5
-            if fts_query:
+            for fts_query in fts_queries:
+                if not fts_query:
+                    continue
                 if visible_branches is None:
                     fts_rows = conn.execute(
                         """
@@ -303,7 +325,7 @@ class EpisodicMemoryStore:
                         ORDER BY bm25(episodic_artifacts_fts)
                         LIMIT ?;
                         """,
-                        (query_blob, fts_query, target_repo, candidate_limit),
+                        (query_blob, fts_query, target_repo, lexical_limit),
                     ).fetchall()
                 else:
                     placeholders = ", ".join("?" for _ in visible_branches)
@@ -322,18 +344,23 @@ class EpisodicMemoryStore:
                         ORDER BY bm25(episodic_artifacts_fts)
                         LIMIT ?;
                         """,
-                        [query_blob, fts_query, target_repo, *visible_branches, candidate_limit],
+                        [query_blob, fts_query, target_repo, *visible_branches, lexical_limit],
                     ).fetchall()
 
                 for r in fts_rows:
+                    if query_evidence is not None and not query_evidence(
+                        " ".join([r["task"], r["final_artifact"], *json.loads(r["tags_json"] or "[]")])
+                    ):
+                        continue
                     rid = int(r["id"])
-                    bm25_by_id[rid] = max(0.0, float(r["raw_bm25"] or 0.0))
+                    # Merge evidence from disjoint term batches by episode ID.
+                    bm25_by_id[rid] = bm25_by_id.get(rid, 0.0) + max(0.0, float(r["raw_bm25"] or 0.0))
                     rows_by_id[rid] = dict(r)
                     vec_sim_by_id[rid] = max(0.0, float(r["vec_sim"] or 0.0))
 
             # 2. Vector candidates via `vec_episodic` (`vec0`) virtual table first
             vec0_rows: list[sqlite3.Row] = []
-            if self.engine.sqlite_vec_enabled and float(np.linalg.norm(query_vec)) > 1e-12:
+            if query_evidence is None and self.engine.sqlite_vec_enabled and float(np.linalg.norm(query_vec)) > 1e-12:
                 try:
                     if visible_branches is None:
                         vec0_rows = conn.execute(
@@ -388,7 +415,7 @@ class EpisodicMemoryStore:
                 vec_sim_by_id[rid] = max(vec_sim_by_id.get(rid, 0.0), sim)
 
             # 3. Fallback / supplement via cosine scan when `vec_episodic` is unpopulated or has < top_k matches
-            if len(vec0_rows) < min(int(top_k), candidate_limit):
+            if query_evidence is None and len(vec0_rows) < min(int(top_k), candidate_limit):
                 if visible_branches is None:
                     scan_rows = conn.execute(
                         """
@@ -496,6 +523,14 @@ class EpisodicMemoryStore:
             )
 
         results.sort(key=lambda item: (item.hybrid_score, item.rrf_score, item.id), reverse=True)
+        if query_evidence is not None:
+            unique: dict[tuple[str, str], EpisodicArtifact] = {}
+            for item in results:
+                key = (" ".join(item.task.split()), " ".join(item.final_artifact.split()))
+                unique.setdefault(key, item)
+                if len(unique) >= top_k:
+                    break
+            return list(unique.values())
         return results[:top_k]
 
     def list_recent(

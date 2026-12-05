@@ -70,6 +70,8 @@ from corengn.storage.engine import SCHEMA_VERSION
 from corengn_kernel.security import configure_local_daemon_security
 
 from agent_bridge.memory.declarative import PinnedMemoryError
+from corengn.server.project_registry import ProjectRegistry
+from corengn.server.project_routes import build_project_router
 from agent_bridge.orchestrator.graph import HybridAgentBridgeRunner
 
 logger = logging.getLogger(__name__)
@@ -373,6 +375,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     )
     app.state.corengn = ctx
     app.state.graph_service = graph_service
+    app.state.project_registry = ProjectRegistry(graph_service)
 
     configure_local_daemon_security(
         app,
@@ -384,6 +387,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
 
     app.include_router(hindsight_native_router)
     app.include_router(build_graph_router(graph_service))
+    app.include_router(build_project_router(app.state.project_registry))
 
     # ------------------------------------------------------------------
     # Health & models
