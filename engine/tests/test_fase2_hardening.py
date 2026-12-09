@@ -7,13 +7,15 @@ Covers all P0-B, 2.2, and 2.3 requirements:
    dangerous builtins (`open`, `getattr`, `eval`, etc.), dunder attribute chains (`__subclasses__`, `__globals__`,
    `__builtins__`), subprocess `RLIMIT_CPU`/`RLIMIT_AS`, and `/retain` HTTP 422 blocking on unsafe code.
 3. Architecture & Storage Bugs:
-   - Unified `ConnectionPool` (`LifoQueue`) reusing connections without per-query `sqlite_vec` reload + rollback on error.
+   - Unified `ConnectionPool` (`LifoQueue`) reusing connections without per-query `sqlite_vec` reload,
+     with rollback on error.
    - Default port `8766` (`CORENGN_PORT`), DB path `~/.corengn/memory.db`, `.env` loading via `BridgeConfig.from_env()`.
    - `curation.py` `forget()` no-deadlock on a 1-connection pool (`max_connections=1`).
    - `vec_episodic` (`vec0`) + union of BM25 and Vector candidates before RRF.
    - `merge_branch_memories()` no data loss (self-merge guard, target preservation, vector embedding preservation).
    - `GET /memory/facts?category=...` SQL filtering + Pydantic model serialization.
-   - `GET/POST /memory/explain` breakdown (`query`, `results`, `candidates`, `bm25_score`, `vec_score`, `rrf_score`, `weights`, `latency_ms`).
+   - `GET/POST /memory/explain` breakdown (`query`, `results`, `candidates`, `bm25_score`,
+     `vec_score`, `rrf_score`, `weights`, `latency_ms`).
    - `publish_sync` thread-safe `call_soon_threadsafe` delivery + `active_sessions` cleanup.
    - `mental_models.py` `0 >= 0` threshold fix.
    - `rlm/tools.py` `.venv`/`node_modules`/`bin`/`obj` exclusion before 40-file cap.
@@ -23,7 +25,6 @@ Covers all P0-B, 2.2, and 2.3 requirements:
 from __future__ import annotations
 
 import concurrent.futures
-import json
 import sqlite3
 from pathlib import Path
 
@@ -43,7 +44,6 @@ from corengn.api.schemas import MentalModelType
 from corengn.server.app import LOOPBACK_CORS_ORIGINS, create_app
 from corengn.storage.engine import MemoryEngine
 from corengn.storage.mental_models import MentalModelMapper
-
 
 # ---------------------------------------------------------------------------
 # 1. Security: CORS, TrustedHost, Optional Bearer Auth & Sanitized Exceptions
@@ -87,7 +87,7 @@ class TestServerSecurityHardening:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         app = create_app(db_path=tmp_path / "sec_auth.db", repo_root=tmp_path)
-        secret_token = "super-secret-corengn-token-987654"
+        secret_token = "super-secret-corengn-token-987654"  # noqa: S105 - synthetic credential for a local test
         monkeypatch.setenv("CORENGN_AUTH_TOKEN", secret_token)
 
         with TestClient(app) as client:
@@ -109,9 +109,8 @@ class TestServerSecurityHardening:
             assert client.get(f"/models?token={secret_token}").status_code == 200
 
             # 4. WebSocket without token is closed with 1008
-            with pytest.raises(WebSocketDisconnect) as exc_info:
-                with client.websocket_connect("/ws") as ws:
-                    ws.receive_json()
+            with pytest.raises(WebSocketDisconnect) as exc_info, client.websocket_connect("/ws") as ws:
+                ws.receive_json()
             assert exc_info.value.code == 1008
 
             # 5. WebSocket with valid Bearer header or query token succeeds
@@ -321,13 +320,13 @@ class TestParameterizedMigrationsAndConnectionPool:
         assert engine.pool.sqlite_vec_load_count == initial_vec_loads
 
         # Verify rollback on uncommitted exception before returning connection to pool
-        with pytest.raises(RuntimeError):
-            with engine.connection() as conn:
-                conn.execute(
-                    "INSERT INTO declarative_facts (repo_identifier, git_branch, category, key, value_json, memory_type, pinned, updated_at) "
-                    "VALUES ('r', 'b', 'temp', 'rolled_back', '1', 'FACT', 0, '2026-01-01T00:00:00Z');"
-                )
-                raise RuntimeError("Simulate mid-transaction error")
+        with pytest.raises(RuntimeError), engine.connection() as conn:
+            conn.execute(
+                "INSERT INTO declarative_facts "
+                "(repo_identifier, git_branch, category, key, value_json, memory_type, pinned, updated_at) "
+                "VALUES ('r', 'b', 'temp', 'rolled_back', '1', 'FACT', 0, '2026-01-01T00:00:00Z');"
+            )
+            raise RuntimeError("Simulate mid-transaction error")
 
         assert decl.get_fact("temp", "rolled_back", git_branch="b", repo_identifier="r") is None
         engine.close()
@@ -450,7 +449,7 @@ class TestMergeBranchMemoriesNoDataLoss:
         # 1. Seed existing target ('main') fact and episode
         ctx.declarative.upsert_fact("decisions", "existing_main_key", "keep_me", git_branch="main")
         ctx.declarative.upsert_fact("conventions", "pinned_rule", "immutable_main", git_branch="main", pinned=True)
-        ep_main = ctx.episodic.record_episode(
+        ctx.episodic.record_episode(
             task="Main branch baseline episode",
             final_artifact="def main_ep(): return 1",
             git_branch="main",
@@ -459,7 +458,7 @@ class TestMergeBranchMemoriesNoDataLoss:
         # 2. Seed feature branch ('feat/x') facts and episode
         ctx.declarative.upsert_fact("conventions", "pinned_rule", "attempted_override", git_branch="feat/x")
         ctx.declarative.upsert_fact("decisions", "new_feat_key", "promoted_val", git_branch="feat/x")
-        ep_feat = ctx.episodic.record_episode(
+        ctx.episodic.record_episode(
             task="Feature branch validated episode with vector",
             final_artifact="def feat_vector_fn(a: int) -> int:\n    return a * 2\n",
             tags=["feat_tag"],
@@ -548,7 +547,9 @@ class TestEndpointsMentalModelsRlmAndTelemetry:
 
             # GET /memory/explain?query=...
             exp_get = client.get("/memory/explain?query=SQLite+WAL+storage").json()
-            for key in ("query", "candidates", "results", "bm25_score", "vec_score", "rrf_score", "weights", "latency_ms"):
+            for key in (
+                "query", "candidates", "results", "bm25_score", "vec_score", "rrf_score", "weights", "latency_ms",
+            ):
                 assert key in exp_get, f"Missing {key} in GET /memory/explain"
             assert len(exp_get["candidates"]) >= 1
 

@@ -108,7 +108,7 @@ def _host_gpu_vram_probe() -> list[dict]:
     # NVIDIA fallback (nvidia-smi), if present on this host.
     try:
         out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"],  # noqa: S607 - optional host probe
             capture_output=True,
             text=True,
             timeout=5.0,
@@ -155,7 +155,7 @@ def _collect_ws_events(base_url: str, duration_s: float, stop: threading.Event |
                     frame = json.loads(raw)
                     if frame.get("type") == "event":
                         events.append(frame)
-        except Exception:  # noqa: BLE001, S110 - collector must never raise into the test
+        except Exception:  # noqa: S110 - collector must never raise into the test
             pass
         finally:
             done.set()
@@ -215,7 +215,7 @@ def daemon(tmp_path_factory: pytest.TempPathFactory):
     base_url = f"http://127.0.0.1:{port}"
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT / "engine" / "src"))
 
-    proc = subprocess.Popen(
+    proc = subprocess.Popen(  # noqa: S603 - fixed venv interpreter and fixture paths
         [
             str(VENV_PYTHON),
             "-m",
@@ -504,7 +504,7 @@ class TestTimeTravelInterceptResume:
                         json={"task": "time-travel intercept task", "thread_id": thread_id},
                         timeout=120.0,
                     )
-                except Exception as exc:  # noqa: BLE001 - surfaced via result dict
+                except Exception as exc:
                     result["error"] = str(exc)
 
             runner = threading.Thread(target=_run_pipeline_bg)

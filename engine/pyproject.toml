@@ -91,3 +91,20 @@ packages = ["src/corengn", "src/agent_bridge"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120 # Match the existing engine style without a repo-wide reformat.
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "C4", "S"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "F403"] # Package-level re-exports.
+"tests/**" = ["S101"] # Pytest uses assert for expectations.
+"tests/test_git_scoping.py" = ["S607"] # Git is a host prerequisite; fixture arguments are controlled.
+"tests/test_project_hindsight.py" = ["S603", "S607"] # Git runs only on fixture repositories.
+"tests/test_project_registry.py" = ["S603", "S607"] # Git runs only on fixture repositories.

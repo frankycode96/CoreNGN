@@ -1,6 +1,5 @@
 """Backend project registry contract using isolated databases and roots."""
 
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -80,7 +79,10 @@ def test_index_import_move_and_delete(registry):
     assert resolve(client, str(old)) == {'status': 'unknown'}
     index_record(client, new, 'new-scope')
     with client.app.state.graph_service.pool.connection() as conn:
-        conn.execute("UPDATE kg_scopes SET indexed_at='2099-01-02T00:00:00+00:00', index_started_at='2000-01-01T00:00:00+00:00' WHERE scope='new-scope'")
+        conn.execute(
+            "UPDATE kg_scopes SET indexed_at='2099-01-02T00:00:00+00:00', "
+            "index_started_at='2000-01-01T00:00:00+00:00' WHERE scope='new-scope'"
+        )
     assert resolve(client, first['id'])['project']['graph_state'] == 'stale'
     with client.app.state.graph_service.pool.connection() as conn:
         conn.execute("UPDATE kg_scopes SET index_started_at='2099-01-01T00:00:00+00:00' WHERE scope='new-scope'")
@@ -176,23 +178,41 @@ def test_missing_indexed_root_is_unavailable(registry):
         assert resolve(client, selector) == {'status': 'unavailable', 'id': items[0]['id']}
 
 
-def test_graph_job_records_start_without_changing_legacy_status(registry):
+def test_graph_job_records_start_without_changing_legacy_status(registry, monkeypatch):
+    import threading
     import time
 
     client, roots = registry
+    graph = client.app.state.graph_service
+    portal = client.portal
+    assert portal is not None
+    entered, release = threading.Event(), threading.Event()
+    run_index = graph._run_index_sync
+
+    def block_index(*args):
+        entered.set()
+        assert release.wait(timeout=10), 'Index worker was not released'
+        return run_index(*args)
+
+    monkeypatch.setattr(graph, '_run_index_sync', block_index)
     (roots / 'demo.py').write_text('def example():\n    return 1\n')
-    response = client.post('/graph/index', json={'repo_path': str(roots)})
-    assert response.status_code == 202
+    try:
+        response = client.post('/graph/index', json={'repo_path': str(roots)})
+        assert response.status_code == 202
+        assert entered.wait(timeout=5), 'Index worker never started'
+        assert portal.call(lambda: len(graph._index_tasks)) == 1
+    finally:
+        release.set()
     scope = response.json()['scope']
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         status = client.get('/graph/status').json()
-        if status['repos']:
+        if status['repos'] and not portal.call(lambda: bool(graph._index_tasks)):
             break
         time.sleep(0.02)
     else:
-        pytest.fail('Index was not persisted')
-    with client.app.state.graph_service.pool.connection() as conn:
+        pytest.fail('Index was not persisted or its completed task was not released')
+    with graph.pool.connection() as conn:
         started, completed = conn.execute('SELECT index_started_at, indexed_at FROM kg_scopes WHERE scope=?',
                                           (scope,)).fetchone()
     assert started < completed == status['repos'][0]['indexed_at']

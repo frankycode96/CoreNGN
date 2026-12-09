@@ -48,7 +48,8 @@ def test_legacy_bank_data_migrates_on_startup(tmp_path, has_global_bank):
         with ctx.engine.connection() as conn:
             conn.execute("DROP TABLE hindsight_migrations")
             conn.executemany(
-                "INSERT INTO hindsight_documents (id, bank_id, content, created_at, updated_at) VALUES (?, ?, ?, '', '')",
+                "INSERT INTO hindsight_documents (id, bank_id, content, created_at, updated_at) "
+                "VALUES (?, ?, ?, '', '')",
                 [("shared", legacy_bank, "legacy document"), ("shared", "global", "global document"),
                  ("unique", legacy_bank, "moved document")],
             )

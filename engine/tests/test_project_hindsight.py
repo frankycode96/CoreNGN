@@ -1,12 +1,11 @@
 """Project-ID memory operations retain scope through physical relocation."""
 
 import subprocess
-import pytest
 
+import pytest
 from fastapi.testclient import TestClient
 
 from corengn.server.app import create_app
-
 
 PREFIX = '/v1/default/banks'
 
@@ -77,7 +76,9 @@ def test_project_hindsight_relocation_and_isolation(tmp_path, monkeypatch):
             assert response.status_code == 409, response.text
             assert client.post(f"{PREFIX}/project:{'0'*32}/{suffix}", json=payload).status_code == 404
         with ctx.engine.connection() as conn:
-            assert conn.execute('SELECT bank_id FROM hindsight_banks WHERE bank_id=?', (unavailable['id'],)).fetchone() is None
+            assert conn.execute(
+                'SELECT bank_id FROM hindsight_banks WHERE bank_id=?', (unavailable['id'],),
+            ).fetchone() is None
 
 
 def test_project_documents_and_graph_links_after_relocation(tmp_path, monkeypatch):
@@ -110,7 +111,10 @@ def test_project_documents_and_graph_links_after_relocation(tmp_path, monkeypatc
 
         def retain(bank, doc):
             response = client.post(f'{PREFIX}/{bank}/memories', json={
-                'items': [{'content': f'{doc} quasar_calibration in demo.py uses the reference procedure.', 'document_id': doc}],
+                'items': [{
+                    'content': f'{doc} quasar_calibration in demo.py uses the reference procedure.',
+                    'document_id': doc,
+                }],
             })
             assert response.status_code == 200, response.text
             item = response.json()['items'][0]
@@ -140,7 +144,9 @@ def test_project_documents_and_graph_links_after_relocation(tmp_path, monkeypatc
             assert retain(project, 'Unresolved') == set()
 
         docs, foreign = f'{PREFIX}/{project}/documents', f'{PREFIX}/{sibling}/documents'
-        assert {item['id'] for item in client.get(docs).json()['items']} == {'Before', 'After', 'Stale', 'Unindexed', 'Unresolved'}
+        assert {item['id'] for item in client.get(docs).json()['items']} == {
+            'Before', 'After', 'Stale', 'Unindexed', 'Unresolved',
+        }
         assert client.get(f'{docs}/Before').json()['bank_id'] == project
         assert client.patch(f'{docs}/Before', json={'tags': ['verified']}).status_code == 200
         assert client.get(f'{docs}/Before').json()['tags'] == ['verified']

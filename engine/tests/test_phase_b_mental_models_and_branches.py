@@ -20,11 +20,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from corengn.api.server import create_app
-from corengn.storage.engine import MemoryEngine, PinnedFactError, SCHEMA_VERSION
-from corengn.storage.mental_models import MentalModelMapper
 from corengn.api.schemas import MentalModelType
-
+from corengn.api.server import create_app
+from corengn.storage.engine import SCHEMA_VERSION, MemoryEngine, PinnedFactError
+from corengn.storage.mental_models import MentalModelMapper
 
 NOW = "2026-10-21T00:00:00Z"
 
@@ -272,7 +271,7 @@ class TestMapperItemMapping:
                 memory_type="FACT", pinned=False, updated_at=NOW)) for i in range(5)],
         }
 
-        block, est_tokens, truncated = mapper.format_mental_models_block(items_by_model)
+        block, est_tokens, _truncated = mapper.format_mental_models_block(items_by_model)
         assert "## [user-preferences]" in block
         assert "## [project-conventions]" in block
         assert "## [project-decisions]" in block
@@ -351,7 +350,7 @@ class TestBidirectionalRoundTrip:
 class TestPinnedImmutability:
     def test_rule_auto_pin_and_deterministic_conflict_update(self, engine):
         # First insert of a RULE auto-pins.
-        rid = engine.upsert_fact(
+        engine.upsert_fact(
             "conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main"
         )
         row = engine.get_fact("conventions", "style", git_branch="main")
@@ -365,7 +364,9 @@ class TestPinnedImmutability:
         assert json.loads(row2["value_json"]) == "mysql"
 
     def test_pinned_fact_raises_on_overwrite(self, engine):
-        engine.upsert_fact("conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main")
+        engine.upsert_fact(
+            "conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main"
+        )
         with pytest.raises(PinnedFactError):
             engine.upsert_fact("conventions", "style", '"camelCase"', updated_at=NOW + "1", git_branch="main")
         # Value untouched.
@@ -373,7 +374,9 @@ class TestPinnedImmutability:
         assert json.loads(row["value_json"]) == "snake_case"
 
     def test_forced_unpin_updates_value(self, engine):
-        engine.upsert_fact("conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main")
+        engine.upsert_fact(
+            "conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main"
+        )
         # Explicit unpin bypasses the pin guard and updates the row.
         engine.upsert_fact(
             "conventions", "style", '"camelCase"', updated_at=NOW + "1",
@@ -392,7 +395,9 @@ class TestPinnedImmutability:
 class TestBranchIsolationAndInheritance:
     def test_feature_branch_inherits_trunk_and_overrides_locally(self, engine):
         # Trunk baseline.
-        engine.upsert_fact("conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main")
+        engine.upsert_fact(
+            "conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main"
+        )
         engine.upsert_fact("decisions", "auth", '"jwt"', updated_at=NOW, git_branch="main")
 
         # Feature branch overrides one key locally.
@@ -428,7 +433,9 @@ class TestBranchIsolationAndInheritance:
 
     def test_merge_promotes_non_pinned_and_preserves_pinned(self, engine):
         # Trunk: pinned rule + non-pinned fact.
-        engine.upsert_fact("conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main")
+        engine.upsert_fact(
+            "conventions", "style", '"snake_case"', memory_type="RULE", updated_at=NOW, git_branch="main"
+        )
         engine.upsert_fact("decisions", "cache", '"lru"', updated_at=NOW, git_branch="main")
 
         # Feature branch: tries to override the pinned rule + updates cache + new fact.

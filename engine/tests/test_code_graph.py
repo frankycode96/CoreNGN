@@ -18,7 +18,12 @@ def _make_sample_repo(root: Path) -> Path:
         encoding="utf-8",
     )
     (repo / "src" / "backend.py").write_text(
-        "from src.wal_pool import SQLiteWALPool\n\nclass BackendManager:\n    def __init__(self) -> None:\n        self.pool = SQLiteWALPool()\n    def get_health(self) -> str:\n        return self.pool.execute('SELECT 1')\n",
+        "from src.wal_pool import SQLiteWALPool\n\n"
+        "class BackendManager:\n"
+        "    def __init__(self) -> None:\n"
+        "        self.pool = SQLiteWALPool()\n"
+        "    def get_health(self) -> str:\n"
+        "        return self.pool.execute('SELECT 1')\n",
         encoding="utf-8",
     )
     return repo
@@ -88,7 +93,10 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
 
         # 3. Incremental re-index after changing 1 file
         (repo / "src" / "backend.py").write_text(
-            "from src.wal_pool import SQLiteWALPool\n\nclass BackendManager:\n    def get_health(self) -> str:\n        return SQLiteWALPool().execute('OK')\n",
+            "from src.wal_pool import SQLiteWALPool\n\n"
+            "class BackendManager:\n"
+            "    def get_health(self) -> str:\n"
+            "        return SQLiteWALPool().execute('OK')\n",
             encoding="utf-8",
         )
         idx_res2 = client.post("/graph/index", json={"repo_path": str(repo)})
@@ -128,7 +136,8 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
             json={
                 "items": [
                     {
-                        "content": "Architecture note: BackendManager in src/backend.py delegates persistence to SQLiteWALPool.",
+                        "content": "Architecture note: BackendManager in src/backend.py "
+                        "delegates persistence to SQLiteWALPool.",
                         "context": "architecture",
                     }
                 ]
