@@ -9,12 +9,17 @@ API, and `rg` for the scoped literal-search fallback.
   tools, regardless of the session's current directory. For availability, or
   to verify an existing project-relative file before an edit, use
   `project_resolve`. Do not substitute a different checkout after an error.
-- `graph_search` uses an indexed project's current scope. An unindexed or stale
-  project gets a bounded literal search inside its verified root, then a filename/path-fragment fallback if no contents match; other graph
+- `graph_search` uses an indexed project's current scope first. On zero graph
+  hits, or if the project is unindexed or stale, it searches literally inside
+  the verified root, then tries a filename/path fragment if no contents match.
+  Filesystem hits are not AST nodes and do not have a node kind. Other graph
   operations require a current index. An unknown, ambiguous, or unavailable
-  project never triggers a search. Project lookup does not index folders.
-- Existing `repo` arguments and automatic index hooks retain their legacy
-  behavior. Do not mix `repo` and `project` on a call. `project_resolve(file=…)`
+  project never triggers a filesystem search. Project lookup does not index folders.
+- An explicit legacy 12-character graph scope can also fall back on zero hits
+  if it maps to exactly one verified registry root with that current scope.
+  Implicit graph selection or an unmapped scope does not authorize a filesystem
+  search. Other legacy behavior is unchanged. Do not mix `repo` and `project`
+  on a call. `project_resolve(file=…)`
   verifies a file on demand, not a global interceptor of built-in edit tools.
 
 ## Install in Pi
@@ -53,3 +58,11 @@ The fixture starts a loopback daemon with temporary databases and uses a new
 Pi profile in offline JSON mode. A scripted provider invokes the real Pi tool dispatcher,
 including schema validation, without a network or local model call. The test
 records CoreNGN HTTP requests and the filesystem search cwd.
+
+For a real-model smoke test, use a temporary profile, the candidate extension,
+and an isolated daemon from a deliberately unrelated cwd. Allow only the
+resolver, graph search and read tools; cap the run at 30 seconds. On Linux,
+launch Pi with `start_new_session=True`, terminate its process group in a
+`finally` block (SIGTERM, then SIGKILL after a short grace period), and reap it.
+Inspect the JSON tool trace for the exact project, filesystem-fallback source,
+and verified file. Do not start a GPU runner as part of this test.

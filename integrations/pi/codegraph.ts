@@ -3,7 +3,7 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { indexedScope, projectGraphScope, resolveProject, searchProjectFiles } from "./project-scope.ts";
+import { indexedScope, legacyIndexedProject, projectGraphScope, resolveProject, searchProjectFiles } from "./project-scope.ts";
 
 const CORENGN_URL = (
   process.env.CORENGN_URL ||
@@ -97,7 +97,7 @@ const graphSearchTool = defineTool({
   name: "graph_search",
   label: "Code Graph Search",
   description:
-    "Search indexed symbols before reading source. With an explicit project, use its current graph or a bounded literal search inside that verified root.",
+    "Search indexed symbols before reading source. If the graph has no hits, use a bounded literal search only inside a verified project root.",
   parameters: Type.Object({
     query: Type.String({ description: "Symbol name, path fragment, or keyword" }),
     repo: Type.Optional(Type.String({ description: "Legacy repository path or 12-char scope ID; omit if project is set" })),
@@ -108,13 +108,16 @@ const graphSearchTool = defineTool({
   async execute(_id, params, signal) {
     try {
       const project = await projectGraphScope(graphFetch, params.project, params.repo);
-      if (project && (project.graph_state === "unindexed" || project.graph_state === "stale")) {
-        const hits = await searchProjectFiles(project, params.query, params.limit ?? 20, signal);
+      const filesystemSearch = async (target: NonNullable<typeof project>) => {
+        const hits = await searchProjectFiles(target, params.query, params.limit ?? 20, signal);
         const lines = hits.map(hit => hit.line === null ? hit.file : `${hit.file}:${hit.line}: ${hit.text}`);
         return {
-          content: [{ type: "text", text: lines.join("\n") || "No literal matches inside the project root." }],
-          details: { source: "filesystem", root: project.root, hits },
+          content: [{ type: "text" as const, text: lines.join("\n") || "No literal matches inside the project root." }],
+          details: { source: "filesystem", root: target.root, hits },
         };
+      };
+      if (project && (project.graph_state === "unindexed" || project.graph_state === "stale")) {
+        return await filesystemSearch(project);
       }
       const qs = new URLSearchParams({ q: params.query });
       if (project) qs.set("repo", indexedScope(project));
@@ -122,8 +125,18 @@ const graphSearchTool = defineTool({
       if (params.kind) qs.set("kind", params.kind);
       if (params.limit) qs.set("limit", String(params.limit));
       const data = await graphFetch(`/graph/search?${qs.toString()}`);
-      const nodes = Array.isArray(data.nodes) ? data.nodes : [];
+      if (!Array.isArray(data.nodes)) throw new Error("Invalid graph search response.");
+      const nodes = data.nodes;
       if (nodes.length === 0) {
+        if (project) {
+          const current = await projectGraphScope(graphFetch, project.id);
+          if (!current || current.id !== project.id || current.root !== project.root || indexedScope(current) !== indexedScope(project)) {
+            throw new Error("Project graph or root changed during search; retry explicitly.");
+          }
+          return await filesystemSearch(current);
+        }
+        const legacy = await legacyIndexedProject(graphFetch, () => graphFetch("/projects"), params.repo);
+        if (legacy) return await filesystemSearch(legacy);
         return { content: [{ type: "text", text: `No graph nodes matched '${params.query}'.` }], details: data };
       }
       const lines = nodes.map(

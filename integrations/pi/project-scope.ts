@@ -27,11 +27,31 @@ export async function resolveProject(fetchResolution: FetchResolution, selector:
     return result;
   }
   const { root } = result.project;
+  verifyRoot(root);
+  return file === undefined ? result : { ...result, file: verifiedFile(root, file) };
+}
+
+function verifyRoot(root: string) {
   if (!isAbsolute(root) || realpathSync(root) !== root || !statSync(root).isDirectory()
       || root === sep || root === realpathSync(homedir())) {
     throw new Error("Project is not a verified, bounded local root.");
   }
-  return file === undefined ? result : { ...result, file: verifiedFile(root, file) };
+}
+
+export async function legacyIndexedProject(
+  fetchResolution: FetchResolution, fetchProjects: () => Promise<Project[]>, scope?: string,
+): Promise<Project | undefined> {
+  // Only an explicit graph scope can authorize legacy fallback, never cwd or a basename.
+  if (!scope || !/^[0-9a-f]{12}$/.test(scope)) return undefined;
+  const projects = await fetchProjects();
+  if (!Array.isArray(projects)) throw new Error("Invalid project registry response.");
+  const matches = projects.filter(p => p.graph_state === "indexed" && p.graph_scope === scope);
+  if (matches.length !== 1) return undefined;
+  const resolved = await resolveProject(fetchResolution, matches[0].id);
+  if (resolved.status !== "resolved") return undefined;
+  const project = resolved.project;
+  return project.id === matches[0].id && project.root === matches[0].root
+    && project.graph_state === "indexed" && project.graph_scope === scope ? project : undefined;
 }
 
 function verifiedFile(root: string, file: string): string {
@@ -117,6 +137,7 @@ export async function searchProjectFiles(project: Project, query: string, limit:
   if (!query.trim() || /[\r\n\0]/.test(query)) throw new Error("Filesystem search requires one non-empty literal query.");
   const maxHits = Math.max(1, Math.min(40, Math.trunc(limit)));
   const args = ["--no-config", "--json", "--fixed-strings", "--max-count", "2", "--", query, "."];
+  verifyRoot(project.root);
   const stdout = await scopedRipgrep(project.root, args, signal);
   const hits: { file: string; line: number | null; text: string }[] = [];
   for (const raw of stdout.trim().split("\n")) {
@@ -133,6 +154,7 @@ export async function searchProjectFiles(project: Project, query: string, limit:
 
   const fragment = query.trim().replaceAll("\\", "/").replace(/^\.\//, "");
   if (!fragment) return hits;
+  verifyRoot(project.root);
   const files = await enumerateMatchingFiles(project.root, fragment, maxHits, signal);
   return files.map(file => ({ file, line: null, text: "" }));
 }

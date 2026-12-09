@@ -27,6 +27,8 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
         directory.mkdir(parents=True)
     for folder in (indexed, unindexed, cwd, home):
         (folder / 'symbol.py').write_text('def quasar_example():\n    return 17\n')
+    subprocess.run(['git', 'init', '-q', str(indexed)], check=True)
+    assert subprocess.check_output(['git', '-C', str(indexed), 'ls-files'], text=True) == ''
     (unindexed / 'nested').mkdir()
     plain_file = unindexed / 'nested' / 'symbol.py'
     (unindexed / 'symbol.py').rename(plain_file)
@@ -73,6 +75,13 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
             job = api('/graph/index', {'repo_path': str(indexed)})
             wait(lambda: any(j['job_id'] == job['job_id'] and j['status'] == 'completed'
                              for j in api('/graph/status')['recent_jobs']))
+            # Add the target after indexing; copies outside the root must never surface.
+            late_file = indexed / 'late.py'
+            late_text = 'def just_added_symbol():\n    return 17\n'
+            for folder in (indexed, cwd, home, first, second):
+                (folder / late_file.name).write_text(late_text)
+            (indexed / 'escape.py').symlink_to(home / late_file.name)
+            assert api(f'/graph/search?repo={job["scope"]}&q=just_added_symbol')['nodes'] == []
             routes.clear()
             trace_file = tmp_path / 'pi.json'
             rg_trace = tmp_path / 'rg.txt'
@@ -101,6 +110,11 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
                 ('graph_search', {'project': 'Plain', 'query': 'symbol.py'}),
                 ('graph_search', {'project': 'Plain', 'query': 'nested/symbol.py'}),
                 ('graph_search', {'project': 'Plain', 'query': 'literal[1].txt', 'limit': 1}),
+                ('graph_search', {'project': 'Indexed', 'query': 'just_added_symbol'}),
+                ('graph_search', {'repo': job['scope'], 'query': 'just_added_symbol'}),
+                ('graph_search', {'project': 'Copies', 'query': 'just_added_symbol'}),
+                ('graph_search', {'project': 'Missing', 'query': 'just_added_symbol'}),
+                ('graph_search', {'query': 'just_added_symbol'}),
             ]
             pi_cli = Path(os.environ['PI_TEST_CLI'])
             assert pi_cli.is_file()
@@ -133,15 +147,24 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
             assert all(h['line'] is None for i in (15, 16) for h in outputs[i]['details']['hits'])
             literal_hits = outputs[17]['details']['hits']
             assert len(literal_hits) == 1 and Path(literal_hits[0]['file']) in literal_files
-            assert rg_trace.read_text().splitlines() == [str(unindexed)] * 7
+            for i in (18, 19):
+                details = outputs[i]['details']
+                assert details['source'] == 'filesystem' and details['root'] == str(indexed)
+                assert {h['file'] for h in details['hits']} == {str(late_file)}
+            assert outputs[20]['isError'] and outputs[21]['isError']
+            assert outputs[22]['details']['nodes'] == []  # Implicit default graph does not authorize fallback.
+            assert rg_trace.read_text().splitlines() == [str(unindexed)] * 7 + [str(indexed)] * 2
             paths = [path for _, path, _ in routes]
-            assert paths.count('/projects/resolve') == 16
+            assert paths.count('/projects/resolve') == 21
+            assert paths.count('/projects') == 1
             graph_calls = [(method, path, query) for method, path, query in routes if path.startswith('/graph/')]
             assert [path for _, path, _ in graph_calls] == [
                 '/graph/search', '/graph/search', '/graph/neighbors', '/graph/path', '/graph/impact', '/graph/context',
+                '/graph/search', '/graph/search', '/graph/search',
             ]
-            assert all(method == 'GET' and query.get('repo') == job['scope'] for method, _, query in graph_calls)
-            print(f'Pi trace: cwd={cwd.name}; indexed={job["scope"]}; rg={unindexed.name} only; missing/ambiguous/unknown blocked')
+            assert all(method == 'GET' and query.get('repo') == job['scope'] for method, _, query in graph_calls[:-1])
+            assert 'repo' not in graph_calls[-1][2]
+            print(f'Pi trace: cwd={cwd.name}; indexed={job["scope"]}; rg={unindexed.name},{indexed.name} only; missing/ambiguous/unknown blocked')
         finally:
             server.should_exit = True
             worker.join(timeout=10)
