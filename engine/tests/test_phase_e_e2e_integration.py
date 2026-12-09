@@ -23,20 +23,19 @@ Run:  .venv/bin/python -m pytest engine/tests/test_phase_e_e2e_integration.py
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
 import socket
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 
 import httpx
 import pytest
-import websockets
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
@@ -92,7 +91,6 @@ def _host_gpu_vram_probe() -> list[dict]:
     drm_root = Path("/sys/class/drm")
     if drm_root.exists():
         for card in sorted(drm_root.glob("card*/device")):
-            mem_total = card / "mem_total"
             mem_used = card / "mem_used"
             busy = card.parent / "gpu_busy_percent"
             entry = {
@@ -100,10 +98,8 @@ def _host_gpu_vram_probe() -> list[dict]:
                 "vram_bytes_used": 0,
             }
             if mem_used.exists():
-                try:
+                with contextlib.suppress(ValueError):
                     entry["vram_bytes_used"] = int(mem_used.read_text().strip())
-                except ValueError:
-                    pass
             elif busy.exists():
                 # No byte counter; report the busy percentage as a sanity marker.
                 entry["gpu_busy_percent"] = int(busy.read_text().strip() or 0)
@@ -116,6 +112,7 @@ def _host_gpu_vram_probe() -> list[dict]:
             capture_output=True,
             text=True,
             timeout=5.0,
+            check=False,
         )
         if out.returncode == 0:
             for line in out.stdout.strip().splitlines():
@@ -158,7 +155,7 @@ def _collect_ws_events(base_url: str, duration_s: float, stop: threading.Event |
                     frame = json.loads(raw)
                     if frame.get("type") == "event":
                         events.append(frame)
-        except Exception:  # noqa: BLE001 - collector must never raise into the test
+        except Exception:  # noqa: BLE001, S110 - collector must never raise into the test
             pass
         finally:
             done.set()
@@ -182,6 +179,7 @@ def _first_sse_frame(base_url: str, path: str, timeout_s: float = 20.0) -> dict:
         for line in resp.iter_lines():
             if line.startswith("data: "):
                 return json.loads(line[len("data: "):])
+    raise AssertionError(f"no SSE 'data:' frame received from {path}")
 
 
 def _run_pipeline(client: httpx.Client, task: str, thread_id: str) -> dict:
@@ -380,9 +378,6 @@ class TestLiveTracerStreams:
         base_url = daemon["base_url"]
         stop = threading.Event()
 
-        events_thread = threading.Thread(
-            target=lambda: _collect_ws_events(base_url, duration_s=12.0, stop=stop),
-        )
         # Run the collector in a thread; we need its result, so use a wrapper.
         collected: list[dict] = []
 
@@ -498,12 +493,11 @@ class TestTimeTravelInterceptResume:
         time.sleep(1.5)  # WS subscription established before the race begins.
 
         intercept_ok = False
-        intercepted_node = None
+        result: dict[str, object] = {}
         for attempt in range(12):
             thread_id = f"thread-tt-{attempt}"
-            result: dict[str, object] = {}
 
-            def _run_pipeline_bg() -> None:
+            def _run_pipeline_bg(thread_id: str = thread_id) -> None:
                 try:
                     result["resp"] = client.post(
                         "/pipeline/run",
@@ -525,7 +519,6 @@ class TestTimeTravelInterceptResume:
             body = ir.json()
             if body.get("ok"):
                 intercept_ok = True
-                intercepted_node = body.get("node")
                 # While paused the session must still be active on /health.
                 health = client.get("/health", timeout=10.0).json()
                 assert health["active_sessions"] >= 1
@@ -550,11 +543,11 @@ class TestTimeTravelInterceptResume:
         assert intercept_ok, "intercept never caught an in-flight pipeline thread"
 
         # The resumed run completed the full macro-FSM.
-        final_resp = result["resp"]  # type: ignore[index]
-        if hasattr(final_resp, "json"):
-            final_body = final_resp.json()
-        else:
-            final_body = json.loads(result["resp"])  # type: ignore[union-attr]
+        final_resp = result.get("resp")
+        assert isinstance(final_resp, httpx.Response), (
+            f"pipeline run never completed: {result.get('error', 'no response recorded')}"
+        )
+        final_body = final_resp.json()
         assert final_body["status"] == "consolidated"
         assert final_body["gatekeeper_passed"] is True
 
