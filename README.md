@@ -43,7 +43,7 @@ CoreNGN/
 ├── engine/                  # Python runtime (canonical source of truth)
 │   ├── src/corengn/         #   unified package: cli.py, server/, api/, memory/, graph/, orchestrator/…
 │   ├── src/agent_bridge/    #   legacy import path — fully delegated to corengn.*
-│   └── tests/               #   123 pytest tests incl. live E2E daemon harness (Phase E)
+│   └── tests/               #   125 pytest tests incl. live E2E daemon harness (Phase E)
 ├── ui-desktop/              # .NET 8 Avalonia desktop client
 │   ├── CoreNGN.UI.Core/     #   ICoreNgnApiClient, SSE reader, ViewModels, tracer canvas, Graph Explorer
 │   ├── CoreNGN.UI.Desktop/  #   App shell: Time Travel editor, Explain panel, keybindings
@@ -54,7 +54,7 @@ CoreNGN/
 │   ├── CoreNGN.UI.Foundation/ # shared Avalonia UI foundation
 │   └── ngn-graph/           #   dependency-free SQLite+FTS5 knowledge-graph store & CTE queries
 ├── integrations/pi/         # Pi coding-agent Code Graph extension (codegraph.ts)
-├── adapters/hindsight/     # Hindsight-compatible agent configuration template
+├── adapters/hindsight/      # Hindsight-compatible agent configuration template
 ├── examples/                # runnable task & config samples
 └── .env.example             # all daemon/UI/engine environment keys, documented
 ```
@@ -320,7 +320,7 @@ CoreNGN is **CPU-only by construction**: embeddings run as float32 CPU vectors, 
 CoreNGN ships with an exhaustive, zero-mock test suite:
 
 ```bash
-# Python engine — 123 tests (unit + project registry + live E2E daemon harness)
+# Python engine — 125 tests (unit + project registry + live E2E daemon harness)
 .venv/bin/python -m pytest
 
 # .NET desktop client — 81 xUnit tests
