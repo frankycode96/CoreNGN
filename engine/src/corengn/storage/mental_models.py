@@ -1,19 +1,19 @@
-"""corengn/storage/mental_models.py — Bidirectional OMP Mental Models mapping.
+"""corengn/storage/mental_models.py — Bidirectional mental-model mapping.
 
-Maps the three OMP Mental Models (``user-preferences``, ``project-conventions``,
+Maps the three mental models (``user-preferences``, ``project-conventions``,
 ``project-decisions``) bidirectionally onto CoreNGN storage tiers:
 
 * ``declarative_facts``  — typed declarative records (PREFERENCE / RULE / FACT...).
 * ``episodic_artifacts`` — validated ``(task, final_artifact)`` pairs.
 
-Direction A (OMP → storage): :meth:`OmpMentalModelMapper.classify_turn_to_mental_model`
+Direction A (agent → storage): :meth:`MentalModelMapper.classify_turn_to_mental_model`
 deterministically classifies an incoming conversation turn or fact into a target
 mental model, tier, declarative category and default pin flag so that ``POST /retain``
 can persist the record with the right taxonomy.
 
-Direction B (storage → OMP): :meth:`OmpMentalModelMapper.fact_to_omp_item` and
-:meth:`OmpMentalModelMapper.episode_to_omp_item` map stored rows back onto the OMP
-taxonomy, and :meth:`OmpMentalModelMapper.format_omp_mental_models_block` renders the
+Direction B (storage → agent): :meth:`MentalModelMapper.fact_to_mental_model_item` and
+:meth:`MentalModelMapper.episode_to_mental_model_item` map stored rows back onto the mental-model
+taxonomy, and :meth:`MentalModelMapper.format_mental_models_block` renders the
 recalled context into clean ``## [mental-model]`` sections under a strict token ceiling.
 
 The mapper is deterministic (no randomness), dependency-light, and safe to share
@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from corengn.api.schemas import OmpMentalModelType, OmpRecalledItem
+from corengn.api.schemas import MentalModelType, RecalledItem
 from agent_bridge.memory.declarative import DeclarativeFact
 from agent_bridge.memory.episodic import EpisodicArtifact
 
@@ -35,25 +35,25 @@ from agent_bridge.memory.episodic import EpisodicArtifact
 # ---------------------------------------------------------------------------
 
 #: Default declarative category used when *writing* a mental model.
-MENTAL_MODEL_CATEGORY: dict[OmpMentalModelType, str] = {
-    OmpMentalModelType.USER_PREFERENCES: "preferences",
-    OmpMentalModelType.PROJECT_CONVENTIONS: "conventions",
-    OmpMentalModelType.PROJECT_DECISIONS: "decisions",
+MENTAL_MODEL_CATEGORY: dict[MentalModelType, str] = {
+    MentalModelType.USER_PREFERENCES: "preferences",
+    MentalModelType.PROJECT_CONVENTIONS: "conventions",
+    MentalModelType.PROJECT_DECISIONS: "decisions",
 }
 
 #: Declarative ``memory_type`` used when *writing* a mental model.
-MENTAL_MODEL_MEMORY_TYPE: dict[OmpMentalModelType, str] = {
-    OmpMentalModelType.USER_PREFERENCES: "PREFERENCE",
-    OmpMentalModelType.PROJECT_CONVENTIONS: "RULE",
-    OmpMentalModelType.PROJECT_DECISIONS: "FACT",
+MENTAL_MODEL_MEMORY_TYPE: dict[MentalModelType, str] = {
+    MentalModelType.USER_PREFERENCES: "PREFERENCE",
+    MentalModelType.PROJECT_CONVENTIONS: "RULE",
+    MentalModelType.PROJECT_DECISIONS: "FACT",
 }
 
 #: Every declarative category recognised for each mental model (read path).
-MENTAL_MODEL_CATEGORIES: dict[OmpMentalModelType, frozenset[str]] = {
-    OmpMentalModelType.USER_PREFERENCES: frozenset(
+MENTAL_MODEL_CATEGORIES: dict[MentalModelType, frozenset[str]] = {
+    MentalModelType.USER_PREFERENCES: frozenset(
         {"preferences", "user-preferences", "style", "user_pref"}
     ),
-    OmpMentalModelType.PROJECT_CONVENTIONS: frozenset(
+    MentalModelType.PROJECT_CONVENTIONS: frozenset(
         {
             "conventions",
             "project-conventions",
@@ -65,7 +65,7 @@ MENTAL_MODEL_CATEGORIES: dict[OmpMentalModelType, frozenset[str]] = {
             "invariant",
         }
     ),
-    OmpMentalModelType.PROJECT_DECISIONS: frozenset(
+    MentalModelType.PROJECT_DECISIONS: frozenset(
         {"decisions", "project-decisions", "architecture_decision", "adr"}
     ),
 }
@@ -125,20 +125,20 @@ def _count_keywords(text_lower: str, keywords: tuple[str, ...]) -> int:
 # Mapper
 # ---------------------------------------------------------------------------
 
-class OmpMentalModelMapper:
-    """Bidirectional mapping between OMP Mental Models and CoreNGN storage tiers.
+class MentalModelMapper:
+    """Bidirectional mapping between mental models and CoreNGN storage tiers.
 
     Stateless and deterministic; a single shared instance is safe across threads.
     All public methods are pure functions of their arguments.
     """
 
-    # -- Direction A: OMP → storage (classification) -------------------------
+    # -- Direction A: agent → storage (classification) -------------------------
 
     def classify_turn_to_mental_model(
         self,
         text: str,
-        explicit_model: OmpMentalModelType | None = None,
-    ) -> tuple[OmpMentalModelType, Literal["declarative", "episodic"], str, bool]:
+        explicit_model: MentalModelType | None = None,
+    ) -> tuple[MentalModelType, Literal["declarative", "episodic"], str, bool]:
         """Deterministically classify an incoming turn/fact.
 
         Returns ``(mental_model, target_tier, category, default_pinned)`` where:
@@ -155,7 +155,7 @@ class OmpMentalModelMapper:
         """
         has_code_block = bool(re.search(r"^```", (text or "").strip(), re.MULTILINE))
         if explicit_model is not None:
-            model = OmpMentalModelType(explicit_model)
+            model = MentalModelType(explicit_model)
         else:
             lowered = (text or "").lower()
             pref_hits = _count_keywords(lowered, _PREFERENCE_KEYWORDS)
@@ -164,17 +164,17 @@ class OmpMentalModelMapper:
             total_hits = pref_hits + conv_hits + dec_hits
 
             if total_hits > 0 and pref_hits > 0 and pref_hits >= conv_hits and pref_hits >= dec_hits:
-                model = OmpMentalModelType.USER_PREFERENCES
+                model = MentalModelType.USER_PREFERENCES
             elif total_hits > 0 and conv_hits > 0 and conv_hits >= dec_hits:
-                model = OmpMentalModelType.PROJECT_CONVENTIONS
+                model = MentalModelType.PROJECT_CONVENTIONS
             else:
                 # Default bucket: decisions (matches DEFAULT_MENTAL_MODEL).
-                model = OmpMentalModelType.PROJECT_DECISIONS
+                model = MentalModelType.PROJECT_DECISIONS
 
         category = MENTAL_MODEL_CATEGORY[model]
-        default_pinned = model is OmpMentalModelType.PROJECT_CONVENTIONS
+        default_pinned = model is MentalModelType.PROJECT_CONVENTIONS
 
-        if model in (OmpMentalModelType.USER_PREFERENCES, OmpMentalModelType.PROJECT_CONVENTIONS):
+        if model in (MentalModelType.USER_PREFERENCES, MentalModelType.PROJECT_CONVENTIONS):
             tier: Literal["declarative", "episodic"] = "declarative"
         else:
             # Decisions persist as declarative FACTs by default; a fenced code block
@@ -183,10 +183,10 @@ class OmpMentalModelMapper:
 
         return model, tier, category, default_pinned
 
-    # -- Direction B: storage → OMP (item mapping) ---------------------------
+    # -- Direction B: storage → agent (item mapping) ---------------------------
 
-    def fact_to_omp_item(self, fact: DeclarativeFact, score: float = 1.0) -> OmpRecalledItem:
-        """Map a stored :class:`DeclarativeFact` onto an :class:`OmpRecalledItem`.
+    def fact_to_mental_model_item(self, fact: DeclarativeFact, score: float = 1.0) -> RecalledItem:
+        """Map a stored :class:`DeclarativeFact` onto a :class:`RecalledItem`.
 
         The mental model is resolved from the fact's category first (read-path
         taxonomy), falling back to its ``memory_type`` when the category is not in
@@ -195,21 +195,21 @@ class OmpMentalModelMapper:
         cat_l = str(fact.category or "").strip().lower()
         mem_type = str(fact.memory_type or "FACT").upper()
 
-        if cat_l in MENTAL_MODEL_CATEGORIES[OmpMentalModelType.USER_PREFERENCES]:
-            model = OmpMentalModelType.USER_PREFERENCES
-        elif cat_l in MENTAL_MODEL_CATEGORIES[OmpMentalModelType.PROJECT_CONVENTIONS]:
-            model = OmpMentalModelType.PROJECT_CONVENTIONS
+        if cat_l in MENTAL_MODEL_CATEGORIES[MentalModelType.USER_PREFERENCES]:
+            model = MentalModelType.USER_PREFERENCES
+        elif cat_l in MENTAL_MODEL_CATEGORIES[MentalModelType.PROJECT_CONVENTIONS]:
+            model = MentalModelType.PROJECT_CONVENTIONS
         else:
             # Unknown category: fall back to the memory-type taxonomy.
             if mem_type == "PREFERENCE":
-                model = OmpMentalModelType.USER_PREFERENCES
+                model = MentalModelType.USER_PREFERENCES
             elif mem_type == "RULE":
-                model = OmpMentalModelType.PROJECT_CONVENTIONS
+                model = MentalModelType.PROJECT_CONVENTIONS
             else:
-                model = OmpMentalModelType.PROJECT_DECISIONS
+                model = MentalModelType.PROJECT_DECISIONS
 
         content = f"{fact.category}:{fact.key} = {self._render_value(fact.value)}"
-        return OmpRecalledItem(
+        return RecalledItem(
             id=int(fact.id),
             tier="declarative",
             mental_model=model,
@@ -221,17 +221,17 @@ class OmpMentalModelMapper:
             score=float(score),
         )
 
-    def episode_to_omp_item(self, ep: EpisodicArtifact) -> OmpRecalledItem:
-        """Map a stored :class:`EpisodicArtifact` onto an :class:`OmpRecalledItem`.
+    def episode_to_mental_model_item(self, ep: EpisodicArtifact) -> RecalledItem:
+        """Map a stored :class:`EpisodicArtifact` onto a :class:`RecalledItem`.
 
         Validated ``(task, final_artifact)`` pairs tagged with mental-model metadata
         are surfaced under ``project-decisions``; the episode's hybrid score is used.
         """
         content = f"Task: {ep.task} => Artifact: {ep.final_artifact}"
-        return OmpRecalledItem(
+        return RecalledItem(
             id=int(ep.id),
             tier="episodic",
-            mental_model=OmpMentalModelType.PROJECT_DECISIONS,
+            mental_model=MentalModelType.PROJECT_DECISIONS,
             repo_identifier=str(ep.repo_identifier),
             git_branch=str(ep.git_branch),
             key_or_task=str(ep.task)[:120],
@@ -246,12 +246,12 @@ class OmpMentalModelMapper:
 
     # -- Context block formatting -------------------------------------------
 
-    def format_omp_mental_models_block(
+    def format_mental_models_block(
         self,
-        grouped: dict[str, list[OmpRecalledItem]],
+        grouped: dict[str, list[RecalledItem]],
         max_tokens: int = 299,
     ) -> tuple[str, int, bool]:
-        """Render recalled items into clean OMP Mental Model sections.
+        """Render recalled items into clean mental-model sections.
 
         Produces ``## [user-preferences]`` / ``## [project-conventions]`` /
         ``## [project-decisions]`` sections (in that canonical order) with one line
@@ -261,17 +261,17 @@ class OmpMentalModelMapper:
         Returns ``(block_text, estimated_tokens, truncated)``.
         """
         ceiling = max(1, int(max_tokens))
-        order: list[OmpMentalModelType] = [
-            OmpMentalModelType.USER_PREFERENCES,
-            OmpMentalModelType.PROJECT_CONVENTIONS,
-            OmpMentalModelType.PROJECT_DECISIONS,
+        order: list[MentalModelType] = [
+            MentalModelType.USER_PREFERENCES,
+            MentalModelType.PROJECT_CONVENTIONS,
+            MentalModelType.PROJECT_DECISIONS,
         ]
 
         # Normalise keys (accept enum members or raw strings).
-        normalised: dict[OmpMentalModelType, list[OmpRecalledItem]] = {mm: [] for mm in order}
+        normalised: dict[MentalModelType, list[RecalledItem]] = {mm: [] for mm in order}
         for key, items in (grouped or {}).items():
             try:
-                model = OmpMentalModelType(key)
+                model = MentalModelType(key)
             except ValueError:
                 continue  # unknown bucket: ignore deterministically
             if items:
@@ -325,7 +325,7 @@ class OmpMentalModelMapper:
 
 
 __all__ = [
-    "OmpMentalModelMapper",
+    "MentalModelMapper",
     "MENTAL_MODEL_CATEGORY",
     "MENTAL_MODEL_MEMORY_TYPE",
     "MENTAL_MODEL_CATEGORIES",

@@ -26,6 +26,62 @@ def app_and_client(tmp_path: Path):
         yield app, client
 
 
+@pytest.mark.parametrize("has_global_bank", [False, True])
+def test_legacy_bank_data_migrates_on_startup(tmp_path, has_global_bank):
+    db_path = tmp_path / "legacy_bank.db"
+    legacy_bank = "omp"
+    old_app = create_app(db_path=db_path, repo_root=tmp_path)
+    with TestClient(old_app) as client:
+        legacy_path = f"/v1/default/banks/{legacy_bank}"
+        global_path = "/v1/default/banks/global"
+        assert client.put(legacy_path, json={"retain_mission": "Legacy mission"}).status_code == 200
+        if has_global_bank:
+            assert client.put(global_path, json={"retain_mission": "Global mission"}).status_code == 200
+        ctx = old_app.state.corengn
+        for bank, key, value in (
+            (legacy_bank, "unique", "moved fact"),
+            (legacy_bank, "shared", "preserved legacy fact"),
+            ("global", "shared", "existing global fact"),
+            (legacy_bank, "shared-migrated-1", "preexisting legacy key"),
+        ):
+            ctx.declarative.upsert_fact("decisions", key, value, repo_identifier=bank)
+        with ctx.engine.connection() as conn:
+            conn.execute("DROP TABLE hindsight_migrations")
+            conn.executemany(
+                "INSERT INTO hindsight_documents (id, bank_id, content, created_at, updated_at) VALUES (?, ?, ?, '', '')",
+                [("shared", legacy_bank, "legacy document"), ("shared", "global", "global document"),
+                 ("unique", legacy_bank, "moved document")],
+            )
+
+    for _ in range(2):
+        migrated_app = create_app(db_path=db_path, repo_root=tmp_path)
+        with TestClient(migrated_app) as client:
+            assert client.get(legacy_path).status_code == 404
+            bank = client.get(global_path).json()
+            assert bank["retain_mission"] == ("Global mission" if has_global_bank else "Legacy mission")
+            with migrated_app.state.corengn.engine.connection() as conn:
+                rows = conn.execute("SELECT key, value_json, repo_identifier FROM declarative_facts").fetchall()
+                assert {row[2] for row in rows} == {"global"}
+                assert {row[0]: json.loads(row[1]) for row in rows} == {
+                    "unique": "moved fact", "shared": "existing global fact",
+                    "shared-migrated-1": "preexisting legacy key", "shared-migrated-2": "preserved legacy fact",
+                }
+                docs = conn.execute("SELECT id, content, bank_id FROM hindsight_documents").fetchall()
+                assert {row[2] for row in docs} == {"global"}
+                assert {row[0]: row[1] for row in docs} == {
+                    "shared": "global document", "shared-migrated-1": "legacy document", "unique": "moved document",
+                }
+            migrated_app.state.corengn.declarative.upsert_fact(
+                "decisions", "zirconium", "Use zirconium for calibration", repo_identifier=legacy_bank,
+            )
+            response = client.post("/v1/default/banks/unrelated/recall", json={"query": "zirconium"})
+            assert response.status_code == 200
+            assert response.json()["results"] == []
+            # Keep the second startup's fixture identical. The previous bank is not a fallback.
+            with migrated_app.state.corengn.engine.connection() as conn:
+                conn.execute("DELETE FROM declarative_facts WHERE repo_identifier = ?", (legacy_bank,))
+
+
 class TestHindsightBanksLifecycle:
     def test_bank_creation_idempotency_and_get(self, app_and_client):
         _, client = app_and_client
@@ -143,7 +199,7 @@ class TestHindsightMentalModels:
 class TestHindsightMemoriesAndRecall:
     @pytest.mark.parametrize("query, expected", [
         ("quasar spectroscopy", set()),
-        ("OMP GitHub configured GitHub Copilot OAuth git SSH gh credential oh my pi migration", set()),
+        ("Agent GitHub configured GitHub Copilot OAuth git SSH gh credential workspace migration", set()),
         ("octokit", {
             "decisions:octokit = Use the official API client",
             "Task: Configure octokit => Artifact: Use paginated API calls for long lists.",
@@ -152,31 +208,31 @@ class TestHindsightMemoriesAndRecall:
     def test_manual_recall_requires_relevance_and_deduplicates(self, app_and_client, query, expected):
         app, client = app_and_client
         ctx = app.state.corengn
-        for bank in ("omp", "global"):
+        for bank in ("test-bank", "global"):
             ctx.declarative.upsert_fact(
                 "decisions", "octokit", "Use the official API client",
                 repo_identifier=bank,
             )
         ctx.declarative.upsert_fact(
             "conventions", "shader", "Always validate graphics driver changes",
-            repo_identifier="omp", memory_type="RULE", pinned=True,
+            repo_identifier="test-bank", memory_type="RULE", pinned=True,
         )
         for _ in range(2):
             ctx.episodic.record_episode(
-                "Configure octokit", "Use paginated API calls for long lists.", repo_identifier="omp",
+                "Configure octokit", "Use paginated API calls for long lists.", repo_identifier="test-bank",
             )
         ctx.episodic.record_episode(
-            "Inspect GPU thermals", "Record fan speed under sustained graphics load.", repo_identifier="omp",
+            "Inspect GPU thermals", "Record fan speed under sustained graphics load.", repo_identifier="test-bank",
         )
 
         ctx.episodic.record_episode(
-            "Evaluate Ghidra", "Review the GitHub project for static analysis.", repo_identifier="omp",
+            "Evaluate Ghidra", "Review the GitHub project for static analysis.", repo_identifier="test-bank",
         )
 
-        response = client.post("/v1/default/banks/omp/recall", json={"query": query})
+        response = client.post("/v1/default/banks/test-bank/recall", json={"query": query})
         assert response.status_code == 200
         data = response.json()
-        assert data["bank_id"] == "omp"
+        assert data["bank_id"] == "test-bank"
         assert data["query"] == query
         assert data["results"] == data["memories"]
         assert data["total"] == len(data["results"])
@@ -188,10 +244,10 @@ class TestHindsightMemoriesAndRecall:
     def test_manual_recall_finds_exact_unicode_episode(self, app_and_client, term):
         app, client = app_and_client
         app.state.corengn.episodic.record_episode(
-            "Language configuration", f"Select {term} in the settings.", repo_identifier="omp",
+            "Language configuration", f"Select {term} in the settings.", repo_identifier="test-bank",
         )
 
-        response = client.post("/v1/default/banks/omp/recall", json={"query": term})
+        response = client.post("/v1/default/banks/test-bank/recall", json={"query": term})
         assert response.status_code == 200
         assert [item["text"] for item in response.json()["results"]] == [
             f"Task: Language configuration => Artifact: Select {term} in the settings.",
@@ -201,13 +257,13 @@ class TestHindsightMemoriesAndRecall:
     def test_manual_recall_finds_episode_using_terms_after_first_fts_batch(self, app_and_client, first_batch_match):
         app, client = app_and_client
         app.state.corengn.episodic.record_episode(
-            "API credentials", "Configure octokit with passkeys.", repo_identifier="omp",
+            "API credentials", "Configure octokit with passkeys.", repo_identifier="test-bank",
         )
         filler = [f"unrelated{i}" for i in range(16)]
         terms = ["octokit", *filler, "passkeys"] if first_batch_match else [*filler, "octokit", "passkeys"]
         query = " ".join(terms)
 
-        response = client.post("/v1/default/banks/omp/recall", json={"query": query})
+        response = client.post("/v1/default/banks/test-bank/recall", json={"query": query})
         assert response.status_code == 200
         assert [item["text"] for item in response.json()["results"]] == [
             "Task: API credentials => Artifact: Configure octokit with passkeys.",
@@ -216,14 +272,14 @@ class TestHindsightMemoriesAndRecall:
     def test_manual_recall_finds_fact_after_candidate_exhaustion(self, app_and_client):
         app, client = app_and_client
         facts = app.state.corengn.declarative
-        facts.upsert_fact("decisions", "octokit", "Use the API client", repo_identifier="omp")
+        facts.upsert_fact("decisions", "octokit", "Use the API client", repo_identifier="test-bank")
         for index in range(41):
             facts.upsert_fact(
                 "conventions", f"shader-{index}", "Validate graphics drivers",
-                repo_identifier="omp", memory_type="RULE", pinned=True,
+                repo_identifier="test-bank", memory_type="RULE", pinned=True,
             )
 
-        response = client.post("/v1/default/banks/omp/recall", json={"query": "octokit", "limit": 1})
+        response = client.post("/v1/default/banks/test-bank/recall", json={"query": "octokit", "limit": 1})
         assert response.status_code == 200
         assert [item["text"] for item in response.json()["results"]] == [
             "decisions:octokit = Use the API client",
@@ -234,12 +290,12 @@ class TestHindsightMemoriesAndRecall:
         episodes = app.state.corengn.episodic
         episodes.record_episode(
             "Pagination", "Add a cursor to each octokit request.",
-            repo_identifier="omp", created_at="2000-01-01T00:00:00Z",
+            repo_identifier="test-bank", created_at="2000-01-01T00:00:00Z",
         )
         for _ in range(60):
-            episodes.record_episode("octokit", "Configure the API client.", repo_identifier="omp")
+            episodes.record_episode("octokit", "Configure the API client.", repo_identifier="test-bank")
 
-        response = client.post("/v1/default/banks/omp/recall", json={"query": "octokit", "limit": 1})
+        response = client.post("/v1/default/banks/test-bank/recall", json={"query": "octokit", "limit": 1})
         assert response.status_code == 200
         texts = [item["text"] for item in response.json()["results"]]
         assert sorted(texts) == [

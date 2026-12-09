@@ -4,7 +4,7 @@ Unlike the in-process TestClient suites, this harness spawns the *real* CoreNGN
 daemon (``corengn serve``) as a subprocess on an ephemeral port with an isolated
 SQLite WAL database and verifies the full operational contract against it:
 
-1. OMP terminal session — ``POST /retain`` ingests preferences / conventions /
+1. Agent terminal session — ``POST /retain`` ingests preferences / conventions /
    decisions; ``GET /recall`` honours the strict < 300 token ceiling.
 2. Live telemetry — a client subscribes to the ``/ws/tracer`` WebSocket and the
    ``/telemetry/stream`` SSE stream while a pipeline runs, asserting live
@@ -302,11 +302,11 @@ class TestHealthAndZeroVram:
 
 
 # ---------------------------------------------------------------------------
-# 2. OMP terminal session: retain → recall with the < 300 token ceiling
+# 2. Agent terminal session: retain → recall with the < 300 token ceiling
 # ---------------------------------------------------------------------------
 
 
-class TestOmpRetainAndRecall:
+class TestMemoryRetainAndRecall:
     def test_retain_preferences_conventions_decisions(self, daemon):
         base_url = daemon["base_url"]
         client = httpx.Client(base_url=base_url)
@@ -349,7 +349,7 @@ class TestOmpRetainAndRecall:
         assert body["max_token_ceiling"] <= 299
         assert isinstance(body["context_payload"], str) and len(body["context_payload"]) > 0
 
-        # OMP Mental Model mapping: every recalled item carries its taxonomy.
+        # Mental-model mapping: every recalled item carries its taxonomy.
         for model_name, items in body["mental_models"].items():
             assert model_name in {
                 "user-preferences",

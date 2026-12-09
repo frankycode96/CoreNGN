@@ -1,9 +1,9 @@
-"""Phase B — OMP Mental Models mapping & Git branch scoping tests.
+"""Phase B — mental models mapping & Git branch scoping tests.
 
 Covers the four acceptance groups:
 1. Legacy SQLite schema migration to the Git-scoped schema (``repo_identifier``,
    ``git_branch``, ``schema_migrations``).
-2. Bidirectional mapping between OMP Mental Models and ``declarative_facts`` /
+2. Bidirectional mapping between mental models and ``declarative_facts`` /
    ``episodic_artifacts`` (mapper unit tests + API round-trips).
 3. Deterministic ``ON CONFLICT DO UPDATE`` semantics and pinned-rule immutability.
 4. Git branch isolation & inheritance: feature branches inherit trunk conventions,
@@ -22,8 +22,8 @@ from fastapi.testclient import TestClient
 
 from corengn.api.server import create_app
 from corengn.storage.engine import MemoryEngine, PinnedFactError, SCHEMA_VERSION
-from corengn.storage.mental_models import OmpMentalModelMapper
-from corengn.api.schemas import OmpMentalModelType
+from corengn.storage.mental_models import MentalModelMapper
+from corengn.api.schemas import MentalModelType
 
 
 NOW = "2026-10-21T00:00:00Z"
@@ -155,49 +155,49 @@ class TestLegacySchemaMigration:
 
 
 # ---------------------------------------------------------------------------
-# Group 2: Bidirectional mapping between OMP Mental Models and storage tiers
+# Group 2: Bidirectional mapping between mental models and storage tiers
 # ---------------------------------------------------------------------------
 
 
 class TestMentalModelMapperClassification:
     def test_classify_preference_turn(self):
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         model, tier, category, pinned = mapper.classify_turn_to_mental_model("I prefer snake_case naming")
-        assert model is OmpMentalModelType.USER_PREFERENCES
+        assert model is MentalModelType.USER_PREFERENCES
         assert tier == "declarative"
         assert category == "preferences"
         assert pinned is False
 
     def test_classify_convention_turn_pins_by_default(self):
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         model, tier, category, pinned = mapper.classify_turn_to_mental_model(
             "The rule is: we always use 4-space indentation"
         )
-        assert model is OmpMentalModelType.PROJECT_CONVENTIONS
+        assert model is MentalModelType.PROJECT_CONVENTIONS
         assert tier == "declarative"
         assert category == "conventions"
         assert pinned is True
 
     def test_classify_decision_turn(self):
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         model, tier, category, _pinned = mapper.classify_turn_to_mental_model(
             "Decision: we chose PostgreSQL for persistence"
         )
-        assert model is OmpMentalModelType.PROJECT_DECISIONS
+        assert model is MentalModelType.PROJECT_DECISIONS
         assert tier == "declarative"
         assert category == "decisions"
 
     def test_explicit_model_wins_over_heuristics(self):
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         model, _tier, category, pinned = mapper.classify_turn_to_mental_model(
-            "I prefer snake_case", explicit_model=OmpMentalModelType.PROJECT_CONVENTIONS
+            "I prefer snake_case", explicit_model=MentalModelType.PROJECT_CONVENTIONS
         )
-        assert model is OmpMentalModelType.PROJECT_CONVENTIONS
+        assert model is MentalModelType.PROJECT_CONVENTIONS
         assert category == "conventions"
         assert pinned is True
 
     def test_fenced_code_block_promotes_decision_to_episodic(self):
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         text = (
             "Decision: we chose JWT for auth\n"
             "```\n"
@@ -205,15 +205,15 @@ class TestMentalModelMapperClassification:
             "```"
         )
         model, tier, _category, _pinned = mapper.classify_turn_to_mental_model(text)
-        assert model is OmpMentalModelType.PROJECT_DECISIONS
+        assert model is MentalModelType.PROJECT_DECISIONS
         assert tier == "episodic"
 
 
 class TestMapperItemMapping:
-    def test_fact_to_omp_item_maps_categories(self):
+    def test_fact_to_mental_model_item_maps_categories(self):
         from agent_bridge.memory.declarative import DeclarativeFact
 
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         pref = DeclarativeFact(
             id=1, category="preferences", key="indentation", value='"4 spaces"',
             memory_type="PREFERENCE", pinned=False, updated_at=NOW,
@@ -227,51 +227,51 @@ class TestMapperItemMapping:
             memory_type="FACT", pinned=False, updated_at=NOW,
         )
 
-        assert mapper.fact_to_omp_item(pref).mental_model is OmpMentalModelType.USER_PREFERENCES
-        assert mapper.fact_to_omp_item(conv).mental_model is OmpMentalModelType.PROJECT_CONVENTIONS
-        assert mapper.fact_to_omp_item(dec).mental_model is OmpMentalModelType.PROJECT_DECISIONS
+        assert mapper.fact_to_mental_model_item(pref).mental_model is MentalModelType.USER_PREFERENCES
+        assert mapper.fact_to_mental_model_item(conv).mental_model is MentalModelType.PROJECT_CONVENTIONS
+        assert mapper.fact_to_mental_model_item(dec).mental_model is MentalModelType.PROJECT_DECISIONS
 
-    def test_fact_to_omp_item_falls_back_to_memory_type(self):
+    def test_fact_to_mental_model_item_falls_back_to_memory_type(self):
         from agent_bridge.memory.declarative import DeclarativeFact
 
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         unknown_cat = DeclarativeFact(
             id=4, category="misc", key="k", value='"v"',
             memory_type="RULE", pinned=True, updated_at=NOW,
         )
-        item = mapper.fact_to_omp_item(unknown_cat)
-        assert item.mental_model is OmpMentalModelType.PROJECT_CONVENTIONS
+        item = mapper.fact_to_mental_model_item(unknown_cat)
+        assert item.mental_model is MentalModelType.PROJECT_CONVENTIONS
 
-    def test_episode_to_omp_item_fields(self):
+    def test_episode_to_mental_model_item_fields(self):
         from agent_bridge.memory.episodic import EpisodicArtifact
 
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         ep = EpisodicArtifact(
             id=7, task="Implement JWT verifier", final_artifact="def verify(): pass",
             tags=["project-decisions"], quality_score=0.9, pinned=False, created_at=NOW,
         )
-        item = mapper.episode_to_omp_item(ep)
+        item = mapper.episode_to_mental_model_item(ep)
         assert item.tier == "episodic"
-        assert item.mental_model is OmpMentalModelType.PROJECT_DECISIONS
+        assert item.mental_model is MentalModelType.PROJECT_DECISIONS
         assert item.key_or_task.startswith("Implement JWT verifier")
 
     def test_format_block_sections_and_token_ceiling(self):
         from agent_bridge.memory.declarative import DeclarativeFact
 
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         items_by_model: dict[str, list] = {
-            "user-preferences": [mapper.fact_to_omp_item(DeclarativeFact(
+            "user-preferences": [mapper.fact_to_mental_model_item(DeclarativeFact(
                 id=1, category="preferences", key=f"pref_{i}", value='"v"',
                 memory_type="PREFERENCE", pinned=False, updated_at=NOW)) for i in range(5)],
-            "project-conventions": [mapper.fact_to_omp_item(DeclarativeFact(
+            "project-conventions": [mapper.fact_to_mental_model_item(DeclarativeFact(
                 id=2, category="conventions", key=f"conv_{i}", value='"v"',
                 memory_type="RULE", pinned=True, updated_at=NOW)) for i in range(5)],
-            "project-decisions": [mapper.fact_to_omp_item(DeclarativeFact(
+            "project-decisions": [mapper.fact_to_mental_model_item(DeclarativeFact(
                 id=3, category="decisions", key=f"dec_{i}", value='"v"',
                 memory_type="FACT", pinned=False, updated_at=NOW)) for i in range(5)],
         }
 
-        block, est_tokens, truncated = mapper.format_omp_mental_models_block(items_by_model)
+        block, est_tokens, truncated = mapper.format_mental_models_block(items_by_model)
         assert "## [user-preferences]" in block
         assert "## [project-conventions]" in block
         assert "## [project-decisions]" in block
@@ -281,7 +281,7 @@ class TestMapperItemMapping:
 
 
 class TestBidirectionalRoundTrip:
-    """API-level round-trips: OMP retain -> storage -> OMP recall mapping."""
+    """API-level round-trips: retain -> storage -> recall mapping."""
 
     def test_preference_round_trip(self, app_and_client):
         _app, client = app_and_client

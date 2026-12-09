@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -34,9 +35,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_bridge.memory.git_context import resolve_git_context
 from corengn.api.schemas import (
-    OmpConversationTurn,
-    OmpMentalModelType,
-    OmpRetainRequest,
+    ConversationTurn,
+    MentalModelType,
+    MemoryRetainRequest,
 )
 from corengn.server.hindsight_adapter import (
     CoreNGNServerContext,
@@ -51,9 +52,55 @@ router = APIRouter(prefix="/v1/default/banks", tags=["hindsight-native"])
 # ---------------------------------------------------------------------------
 
 
+def _migrate_legacy_bank(conn: sqlite3.Connection) -> None:
+    """Move legacy facts, documents and bank metadata to the global scope once."""
+    conn.execute("CREATE TABLE IF NOT EXISTS hindsight_migrations (name TEXT PRIMARY KEY)")
+    marker = conn.execute(
+        "INSERT OR IGNORE INTO hindsight_migrations (name) VALUES ('global-bank-scope')"
+    )
+    if not marker.rowcount:
+        return
+
+    # This identifier is needed only to find rows written by older releases.
+    legacy_bank = "omp"
+    for table, scope, key, partition in (
+        (
+            "declarative_facts", "repo_identifier", "key",
+            "AND target.git_branch = source.git_branch AND target.category = source.category",
+        ),
+        ("hindsight_documents", "bank_id", "id", ""),
+    ):
+        # Keep existing global identities and preserve both payloads on a collision.
+        rows = conn.execute(
+            f"SELECT rowid, {key} FROM {table} WHERE {scope} = ? ORDER BY rowid", (legacy_bank,),
+        ).fetchall()
+        for row_id, old_key in rows:
+            new_key = old_key
+            suffix = 0
+            while conn.execute(
+                f"SELECT 1 FROM {table} AS target, {table} AS source "
+                f"WHERE source.rowid = ? AND target.{key} = ? {partition} "
+                f"AND (target.{scope} = 'global' OR (target.{scope} = ? AND target.rowid != source.rowid))",
+                (row_id, new_key, legacy_bank),
+            ).fetchone():
+                suffix += 1
+                new_key = f"{old_key}-migrated-{suffix}"
+            conn.execute(
+                f"UPDATE {table} SET {scope} = 'global', {key} = ? WHERE rowid = ?", (new_key, row_id),
+            )
+
+    conn.execute(
+        "DELETE FROM hindsight_banks WHERE bank_id = ? "
+        "AND EXISTS (SELECT 1 FROM hindsight_banks WHERE bank_id = 'global')",
+        (legacy_bank,),
+    )
+    conn.execute("UPDATE hindsight_banks SET bank_id = 'global' WHERE bank_id = ?", (legacy_bank,))
+
+
 def ensure_hindsight_tables(engine: Any) -> None:
-    """Initialize Hindsight tables in the CoreNGN SQLite WAL store."""
+    """Initialize Hindsight tables and run data migrations in the CoreNGN SQLite WAL store."""
     with engine.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS hindsight_banks (
@@ -103,6 +150,7 @@ def ensure_hindsight_tables(engine: Any) -> None:
             );
             """
         )
+        _migrate_legacy_bank(conn)
 
 
 def get_ctx(request: Request) -> CoreNGNServerContext:
@@ -748,9 +796,9 @@ async def retain_memories(
 
         # Ingest into CoreNGN via ctx.retain
         try:
-            retain_req = OmpRetainRequest(
+            retain_req = MemoryRetainRequest(
                 turns=[
-                    OmpConversationTurn(
+                    ConversationTurn(
                         role="user",
                         content=content,
                         metadata=metadata if isinstance(metadata, dict) else {},
@@ -819,18 +867,18 @@ async def recall_memories(
     limit = max(1, int(body.get("limit") or 10))
 
     types_val = body.get("types")
-    mm_filter: Optional[OmpMentalModelType] = None
+    mm_filter: Optional[MentalModelType] = None
     if isinstance(types_val, list):
         for t in types_val:
             tl = str(t).lower()
             if "pref" in tl:
-                mm_filter = OmpMentalModelType.USER_PREFERENCES
+                mm_filter = MentalModelType.USER_PREFERENCES
                 break
             elif "conv" in tl or "rule" in tl:
-                mm_filter = OmpMentalModelType.PROJECT_CONVENTIONS
+                mm_filter = MentalModelType.PROJECT_CONVENTIONS
                 break
             elif "dec" in tl or "fact" in tl:
-                mm_filter = OmpMentalModelType.PROJECT_DECISIONS
+                mm_filter = MentalModelType.PROJECT_DECISIONS
                 break
 
     raw_icc = body.get("include_code_context", False)
@@ -872,11 +920,11 @@ async def recall_memories(
     now_iso = datetime.now(timezone.utc).isoformat()
     for item in resp.items:
         mem_type = "fact"
-        if item.mental_model == OmpMentalModelType.USER_PREFERENCES:
+        if item.mental_model == MentalModelType.USER_PREFERENCES:
             mem_type = "preference"
-        elif item.mental_model == OmpMentalModelType.PROJECT_CONVENTIONS:
+        elif item.mental_model == MentalModelType.PROJECT_CONVENTIONS:
             mem_type = "rule"
-        elif item.mental_model == OmpMentalModelType.PROJECT_DECISIONS:
+        elif item.mental_model == MentalModelType.PROJECT_DECISIONS:
             mem_type = "decision"
 
         # Defensive bound: ensure individual recalled memory never floods context

@@ -40,11 +40,11 @@ from corengn.api.schemas import (
     MemoryForgetRequest,
     MemoryPinRequest,
     MemoryPruneRequest,
-    OmpMentalModelType,
-    OmpModelsResponse,
-    OmpRecallResponse,
-    OmpRetainRequest,
-    OmpRetainResponse,
+    MentalModelType,
+    ModelsResponse,
+    RecallResponse,
+    MemoryRetainRequest,
+    MemoryRetainResponse,
     PipelineRunRequest,
     PipelineRunResponse,
     TimeTravelInterceptRequest,
@@ -408,19 +408,19 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             vram_bytes_used=0,
         )
 
-    @app.get("/models", response_model=OmpModelsResponse)
-    async def get_models() -> OmpModelsResponse:
-        """OMP Mental Model registry + active System-1/System-2 runtime configuration."""
-        return OmpModelsResponse(
+    @app.get("/models", response_model=ModelsResponse)
+    async def get_models() -> ModelsResponse:
+        """Mental-model registry + active System-1/System-2 runtime configuration."""
+        return ModelsResponse(
             mental_models=[
                 {
                     "name": mm.value,
                     "description": (
                         "Stylistic preferences of the user (PREFERENCE facts)."
-                        if mm is OmpMentalModelType.USER_PREFERENCES
+                        if mm is MentalModelType.USER_PREFERENCES
                         else (
                             "Immutable project conventions and constraints (RULE facts)."
-                            if mm is OmpMentalModelType.PROJECT_CONVENTIONS
+                            if mm is MentalModelType.PROJECT_CONVENTIONS
                             else "Recorded architectural decisions and experiences."
                         )
                     ),
@@ -430,7 +430,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
                         "memory_type": MENTAL_MODEL_TO_CATEGORY[mm][1],
                     },
                 }
-                for mm in OmpMentalModelType
+                for mm in MentalModelType
             ],
             system1_runtime={
                 "backend": ctx.config.decision.backend,
@@ -449,7 +449,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     # Hindsight recall (GET + POST) & retain (POST)
     # ------------------------------------------------------------------
 
-    @app.get("/recall", response_model=OmpRecallResponse)
+    @app.get("/recall", response_model=RecallResponse)
     async def hindsight_recall(
         query: Optional[str] = None,
         q: Optional[str] = None,
@@ -481,7 +481,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             include_code_context=bool(include_code_context),
         )
 
-    @app.post("/recall", response_model=OmpRecallResponse)
+    @app.post("/recall", response_model=RecallResponse)
     async def hindsight_recall_post(request: Request) -> Any:
         """POST variant of recall (JSON body or query parameters)."""
         try:
@@ -513,9 +513,9 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             include_code_context=include_cc,
         )
 
-    @app.post("/retain", response_model=OmpRetainResponse)
-    @app.post("/memory/retain", response_model=OmpRetainResponse)
-    async def hindsight_retain(request: OmpRetainRequest) -> Any:
+    @app.post("/retain", response_model=MemoryRetainResponse)
+    @app.post("/memory/retain", response_model=MemoryRetainResponse)
+    async def hindsight_retain(request: MemoryRetainRequest) -> Any:
         """Ingest conversation turns / FSM artifacts with System-1 gating and AST sandbox blocking."""
         try:
             resp = await asyncio.to_thread(ctx.retain, request)

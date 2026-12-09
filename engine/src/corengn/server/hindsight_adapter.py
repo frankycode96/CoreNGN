@@ -1,9 +1,9 @@
 """corengn/server/hindsight_adapter.py — Hindsight protocol bridge (Phase A/B core).
 
-Translates OMP conversation turns and recall queries to/from the CoreNGN memory tiers:
+Translates agent conversation turns and recall queries to/from the CoreNGN memory tiers:
 
 * **Recall** — hybrid FTS5 BM25 + `vec_episodic` (`vec0` + CPU cosine fallback) + RRF (k=60)
-  search over ``declarative_facts`` and ``episodic_artifacts``, mapped onto the three OMP
+  search over ``declarative_facts`` and ``episodic_artifacts``, mapped onto the three
   Mental Models with a strict **< 300 token** ceiling on every returned context payload.
 * **Retain** — transient-reasoning stripping, System-1 gating (route/score/noul +
   5-layer AST sandboxblocking unsafe code), and atomic persistence into the SQLite WAL tiers.
@@ -24,15 +24,15 @@ from pathlib import Path
 from typing import Any, Deque, Optional
 
 from corengn.api.schemas import (
-    OmpMentalModelType,
-    OmpRecalledItem,
-    OmpRecallResponse,
-    OmpRetainRequest,
-    OmpRetainResponse,
+    MentalModelType,
+    RecalledItem,
+    RecallResponse,
+    MemoryRetainRequest,
+    MemoryRetainResponse,
 )
 from corengn.server.sse_bus import TracerEventBus
 from corengn.storage.engine import assert_local_storage
-from corengn.storage.mental_models import OmpMentalModelMapper
+from corengn.storage.mental_models import MentalModelMapper
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.decision.local_heuristics import LocalHeuristicDecisionEngine
@@ -84,15 +84,15 @@ _TRACEBACK_RE = re.compile(
     r"Traceback \(most recent call last\):\n(?:.+\n)*?.+Error:.+"
 )
 
-#: OMP Mental Model -> CoreNGN declarative taxonomy mapping.
-MENTAL_MODEL_TO_CATEGORY: dict[OmpMentalModelType, tuple[str, str]] = {
-    OmpMentalModelType.USER_PREFERENCES: ("preferences", "PREFERENCE"),
-    OmpMentalModelType.PROJECT_CONVENTIONS: ("conventions", "RULE"),
-    OmpMentalModelType.PROJECT_DECISIONS: ("decisions", "FACT"),
+#: Mental model -> CoreNGN declarative taxonomy mapping.
+MENTAL_MODEL_TO_CATEGORY: dict[MentalModelType, tuple[str, str]] = {
+    MentalModelType.USER_PREFERENCES: ("preferences", "PREFERENCE"),
+    MentalModelType.PROJECT_CONVENTIONS: ("conventions", "RULE"),
+    MentalModelType.PROJECT_DECISIONS: ("decisions", "FACT"),
 }
 
 #: Fallback mental model when a caller does not specify one.
-DEFAULT_MENTAL_MODEL = OmpMentalModelType.PROJECT_DECISIONS
+DEFAULT_MENTAL_MODEL = MentalModelType.PROJECT_DECISIONS
 
 
 def strip_transient_reasoning(text: str) -> tuple[str, int]:
@@ -178,7 +178,7 @@ class CoreNGNServerContext:
         self.episodic = EpisodicMemoryStore(self.engine)
         self.curator = MemoryCurator(self.engine, self.declarative, self.episodic)
         self.decision = LocalHeuristicDecisionEngine(vector_dim=config.sqlite.vector_dim)
-        self.mapper = OmpMentalModelMapper()
+        self.mapper = MentalModelMapper()
 
         self.bus = TracerEventBus()
         self.graph_service: Any | None = None
@@ -327,7 +327,7 @@ class CoreNGNServerContext:
 
         with self.engine.connection() as conn:
             placeholders = ", ".join("?" for _ in branches)
-            repo_fallback = "" if exact_memory_scope else " OR repo_identifier IN ('global', 'omp', 'workspace:default')"
+            repo_fallback = "" if exact_memory_scope else " OR repo_identifier IN ('global', 'workspace:default')"
             branch_fallback = "" if exact_memory_scope else " OR git_branch IN ('main', 'master', 'default', 'global')"
             rows = conn.execute(
                 f"""
@@ -378,28 +378,28 @@ class CoreNGNServerContext:
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [row for _, _, row in (scored if evidence_terms is not None else scored[:limit])]
 
-    def _map_fact_to_mental_model(self, category: str, memory_type: str) -> OmpMentalModelType:
-        """Map a CoreNGN declarative record onto the OMP Mental Model taxonomy."""
+    def _map_fact_to_mental_model(self, category: str, memory_type: str) -> MentalModelType:
+        """Map a CoreNGN declarative record onto the mental-model taxonomy."""
         cat_l = (category or "").strip().lower()
         if cat_l in {"preferences", "preference", "style"} or memory_type == "PREFERENCE":
-            return OmpMentalModelType.USER_PREFERENCES
+            return MentalModelType.USER_PREFERENCES
         if cat_l in {"conventions", "rules", "rule", "constraints"} or memory_type == "RULE":
-            return OmpMentalModelType.PROJECT_CONVENTIONS
-        return OmpMentalModelType.PROJECT_DECISIONS
+            return MentalModelType.PROJECT_CONVENTIONS
+        return MentalModelType.PROJECT_DECISIONS
 
     def recall(
         self,
         query: str,
         repo_identifier: Optional[str] = None,
         git_branch: Optional[str] = None,
-        mental_model_filter: Optional[OmpMentalModelType | str] = None,
+        mental_model_filter: Optional[MentalModelType | str] = None,
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
         include_code_context: bool = False,
         code_context_repo: Optional[str] = None,
         *, require_query_evidence: bool = False, exact_memory_scope: bool = False,
-    ) -> OmpRecallResponse:
-        """Hybrid recall mapped onto OMP Mental Models with a strict < 300 token ceiling."""
+    ) -> RecallResponse:
+        """Hybrid recall mapped onto mental models with a strict < 300 token ceiling."""
         started = time.perf_counter()
         ceiling = min(int(max_tokens), RECALL_TOKEN_CEILING)
         target_repo = (repo_identifier or self.engine.git_context.repo_identifier).strip()
@@ -432,7 +432,7 @@ class CoreNGNServerContext:
                 pinned=bool(int(row["pinned"])),
                 updated_at=str(row["updated_at"]),
             )
-            item = self.mapper.fact_to_omp_item(fact, score=0.9 if int(row["pinned"]) else 0.75)
+            item = self.mapper.fact_to_mental_model_item(fact, score=0.9 if int(row["pinned"]) else 0.75)
             decl_items.append(
                 (item.score, {**item.model_dump(), "recency_decay": compute_recency_decay(str(row["updated_at"]))})
             )
@@ -450,13 +450,13 @@ class CoreNGNServerContext:
         for ep in episodes:
             if repo_identifier is not None and ep.repo_identifier != target_repo:
                 continue
-            item = self.mapper.episode_to_omp_item(ep)
+            item = self.mapper.episode_to_mental_model_item(ep)
             ep_items.append({**item.model_dump(), "mental_model": item.mental_model})
         ep_items.sort(key=lambda item: (item["score"], -item["id"]), reverse=True)
 
         # -- Mental-model filter -------------------------------------------
         if mental_model_filter is not None:
-            mm = OmpMentalModelType(mental_model_filter)
+            mm = MentalModelType(mental_model_filter)
             decl_items = [(s, d) for s, d in decl_items if d["mental_model"] == mm]
             ep_items = [d for d in ep_items if d["mental_model"] == mm]
 
@@ -518,16 +518,16 @@ class CoreNGNServerContext:
             all_items.append(item)
 
         mental_models_map: dict[str, list[dict[str, Any]]] = {
-            OmpMentalModelType.USER_PREFERENCES.value: [],
-            OmpMentalModelType.PROJECT_CONVENTIONS.value: [],
-            OmpMentalModelType.PROJECT_DECISIONS.value: [],
+            MentalModelType.USER_PREFERENCES.value: [],
+            MentalModelType.PROJECT_CONVENTIONS.value: [],
+            MentalModelType.PROJECT_DECISIONS.value: [],
         }
         for item in all_items:
             mental_models_map[item["mental_model"].value].append(item)
 
-        # -- OMP Mental Models sections (mapper-formatted) -------------------
+        # -- mental models sections (mapper-formatted) -------------------
         grouped_items = {k: [self._to_recalled_item(i) for i in v] for k, v in mental_models_map.items()}
-        mm_block, _mm_est_tokens, mm_truncated = self.mapper.format_omp_mental_models_block(
+        mm_block, _mm_est_tokens, mm_truncated = self.mapper.format_mental_models_block(
             grouped_items, max_tokens=ceiling - estimate_tokens(context_payload)
         )
         if mm_block.strip():
@@ -570,7 +570,7 @@ class CoreNGNServerContext:
             except Exception:
                 code_context = []
 
-        return OmpRecallResponse(
+        return RecallResponse(
             query=query,
             repo_identifier=target_repo,
             git_branch=active_branch,
@@ -589,9 +589,9 @@ class CoreNGNServerContext:
         )
 
     @staticmethod
-    def _to_recalled_item(raw: dict[str, Any]) -> OmpRecalledItem:
-        """Convert an internal recall row into a typed :class:`OmpRecalledItem`."""
-        return OmpRecalledItem(
+    def _to_recalled_item(raw: dict[str, Any]) -> RecalledItem:
+        """Convert an internal recall row into a typed :class:`RecalledItem`."""
+        return RecalledItem(
             id=int(raw["id"]),
             tier=str(raw["tier"]),
             mental_model=raw["mental_model"],
@@ -613,9 +613,9 @@ class CoreNGNServerContext:
     # ------------------------------------------------------------------
 
     def retain(
-        self, request: OmpRetainRequest, *, exact_graph_scope: bool = False, graph_scope: str | None = None,
-    ) -> OmpRetainResponse:
-        """Ingest an OMP conversation turn / FSM artifact with System-1 gating & AST sandbox enforcement."""
+        self, request: MemoryRetainRequest, *, exact_graph_scope: bool = False, graph_scope: str | None = None,
+    ) -> MemoryRetainResponse:
+        """Ingest an agent conversation turn / FSM artifact with System-1 gating & AST sandbox enforcement."""
         # -- 1. Assemble payload text (each source cleaned individually) -----
         parts: list[str] = []
         total_stripped = 0
@@ -710,7 +710,7 @@ class CoreNGNServerContext:
                     "violations": sandbox_result["violations"],
                 },
             )
-            return OmpRetainResponse(
+            return MemoryRetainResponse(
                 retained=False,
                 mental_model=mental_model,
                 tier="none",
@@ -731,7 +731,7 @@ class CoreNGNServerContext:
                 status="discarded",
                 payload={"action": "retain", "reason": "empty_payload_after_strip"},
             )
-            return OmpRetainResponse(
+            return MemoryRetainResponse(
                 retained=False,
                 mental_model=mental_model,
                 tier="none",
@@ -752,7 +752,7 @@ class CoreNGNServerContext:
                 status="discarded",
                 payload={"action": "retain", "reason": "system1_discard", "score": float(score_res.score)},
             )
-            return OmpRetainResponse(
+            return MemoryRetainResponse(
                 retained=False,
                 mental_model=mental_model,
                 tier="none",
@@ -773,7 +773,7 @@ class CoreNGNServerContext:
                     status="discarded",
                     payload={"action": "retain", "reason": "transient_ephemeral_filtered"},
                 )
-                return OmpRetainResponse(
+                return MemoryRetainResponse(
                     retained=False,
                     mental_model=mental_model,
                     tier="none",
@@ -791,7 +791,7 @@ class CoreNGNServerContext:
             key = (request.key or self._derive_fact_key(cleaned_text)).strip()
             value = request.value if request.value is not None else cleaned_text
             memory_type = MENTAL_MODEL_TO_CATEGORY[mental_model][1]
-            pinned_flag = bool(request.pinned) or mental_model is OmpMentalModelType.PROJECT_CONVENTIONS
+            pinned_flag = bool(request.pinned) or mental_model is MentalModelType.PROJECT_CONVENTIONS
             fact = self.declarative.upsert_fact(
                 category=category,
                 key=key,
@@ -804,7 +804,7 @@ class CoreNGNServerContext:
             record_id = int(fact.id)
             tier = "declarative"
         else:
-            task_text = request.task or cleaned_text[:200] or "omp-ingestion"
+            task_text = request.task or cleaned_text[:200] or "agent-ingestion"
             artifact_text = (request.artifact or cleaned_text).strip() or raw_text.strip()
             if not artifact_text:
                 self.record_operation()
@@ -814,7 +814,7 @@ class CoreNGNServerContext:
                     status="discarded",
                     payload={"action": "retain", "reason": "empty_payload"},
                 )
-                return OmpRetainResponse(
+                return MemoryRetainResponse(
                     retained=False,
                     mental_model=mental_model,
                     tier="none",
@@ -871,7 +871,7 @@ class CoreNGNServerContext:
             },
         )
 
-        return OmpRetainResponse(
+        return MemoryRetainResponse(
             retained=bool(record_id > 0),
             mental_model=mental_model,
             tier=tier,

@@ -124,7 +124,7 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
 
         # Native Hindsight bank retain + recall returns direct code links (<=5) only when include_code_context=True
         bank_retain = client.post(
-            "/v1/default/banks/omp/memories",
+            "/v1/default/banks/global/memories",
             json={
                 "items": [
                     {
@@ -137,7 +137,7 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
         assert bank_retain.status_code == 200
 
         bank_with_cc = client.post(
-            "/v1/default/banks/omp/recall",
+            "/v1/default/banks/global/recall",
             json={
                 "query": "SQLiteWALPool",
                 "include_code_context": True,
@@ -151,7 +151,7 @@ def test_code_graph_indexing_queries_incremental_and_memory_linking(
         assert all("linked_episode_id" in node for node in bank_cc_data["code_context"])
 
         bank_no_cc = client.post(
-            "/v1/default/banks/omp/recall",
+            "/v1/default/banks/global/recall",
             json={"query": "SQLiteWALPool", "include_code_context": False},
         )
         assert bank_no_cc.status_code == 200

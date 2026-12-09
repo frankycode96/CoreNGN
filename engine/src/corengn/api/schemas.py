@@ -256,17 +256,17 @@ class ApiResponse(BaseModel):
     error: Optional[str] = None
     data: Optional[Any] = None
 # ---------------------------------------------------------------------------
-# OMP Hindsight & Exobrain schemas (Phase A)
+# Hindsight & Exobrain schemas (Phase A)
 # ---------------------------------------------------------------------------
 
-class OmpMentalModelType(str, enum.Enum):
-    """OMP Mental Model taxonomy used to synthesize recall context."""
+class MentalModelType(str, enum.Enum):
+    """Mental-model taxonomy used to synthesize recall context."""
     USER_PREFERENCES = "user-preferences"
     PROJECT_CONVENTIONS = "project-conventions"
     PROJECT_DECISIONS = "project-decisions"
 
 
-class OmpConversationTurn(BaseModel):
+class ConversationTurn(BaseModel):
     """A single conversation turn ingested via ``POST /retain``."""
     role: str = Field(..., min_length=1)
     content: str = ""
@@ -274,18 +274,18 @@ class OmpConversationTurn(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class OmpRetainRequest(BaseModel):
-    """OMP conversation-turn / FSM-artifact ingestion request.
+class MemoryRetainRequest(BaseModel):
+    """agent conversation-turn / FSM-artifact ingestion request.
 
-    Supports both OMP turn ingestion (``turns``, ``query``, ``task``, ``artifact``,
+    Supports both conversation-turn ingestion (``turns``, ``query``, ``task``, ``artifact``,
     ``mental_model``, ...) and the legacy CoreNGN retain contract (``fsm_node_id``,
     ``policy``, ``ttl_seconds``, ``payload``).
     """
-    turns: list[OmpConversationTurn] = Field(default_factory=list)
+    turns: list[ConversationTurn] = Field(default_factory=list)
     query: Optional[str] = None
     task: Optional[str] = None
     artifact: Optional[str] = None
-    mental_model: Optional[OmpMentalModelType] = None
+    mental_model: Optional[MentalModelType] = None
     category: Optional[str] = None
     key: Optional[str] = None
     value: Optional[Any] = None
@@ -305,10 +305,10 @@ class OmpRetainRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class OmpRetainResponse(BaseModel):
-    """Acknowledgement of an OMP retain operation with System-1 verdict detail."""
+class MemoryRetainResponse(BaseModel):
+    """Acknowledgement of a retain operation with System-1 verdict detail."""
     retained: bool
-    mental_model: OmpMentalModelType
+    mental_model: MentalModelType
     tier: str = Field(description="Target storage tier ('declarative' | 'episodic').")
     record_id: int
     repo_identifier: str
@@ -321,11 +321,11 @@ class OmpRetainResponse(BaseModel):
     expires_at: Optional[datetime] = None
 
 
-class OmpRecalledItem(BaseModel):
-    """A single recalled memory record mapped onto the OMP Mental Model taxonomy."""
+class RecalledItem(BaseModel):
+    """A single recalled memory record mapped onto the mental-model taxonomy."""
     id: int
     tier: str = Field(description="'declarative' or 'episodic'.")
-    mental_model: OmpMentalModelType
+    mental_model: MentalModelType
     repo_identifier: str
     git_branch: str
     key_or_task: str
@@ -339,7 +339,7 @@ class OmpRecalledItem(BaseModel):
     token_estimate: int = Field(default=0, ge=0)
 
 
-class OmpRecallResponse(BaseModel):
+class RecallResponse(BaseModel):
     """Hindsight-compatible recall response with a strict < 300 token ceiling."""
     query: str
     repo_identifier: str
@@ -348,24 +348,24 @@ class OmpRecallResponse(BaseModel):
     context_payload: str = ""
     estimated_tokens: int = Field(lt=300, description="Strictly < 300 tokens (ceiling enforced).")
     max_token_ceiling: int = Field(default=299, ge=1, le=299)
-    mental_models: dict[str, list[OmpRecalledItem]] = Field(default_factory=dict)
-    items: list[OmpRecalledItem] = Field(default_factory=list)
+    mental_models: dict[str, list[RecalledItem]] = Field(default_factory=dict)
+    items: list[RecalledItem] = Field(default_factory=list)
     code_context: list[dict[str, Any]] = Field(default_factory=list)
     truncated: bool = False
     latency_ms: float = 0.0
 
 
-class OmpModelInfo(BaseModel):
-    """Descriptor for one OMP Mental Model or System-1/System-2 runtime component."""
+class ModelInfo(BaseModel):
+    """Descriptor for one mental model or System-1/System-2 runtime component."""
     name: str
     description: str = ""
     kind: Literal["mental-model", "system-1-runtime", "system-2-runtime"] = "mental-model"
     config: dict[str, Any] = Field(default_factory=dict)
 
 
-class OmpModelsResponse(BaseModel):
-    """``GET /models`` payload: OMP Mental Models + active runtime configuration."""
-    mental_models: list[OmpModelInfo] = Field(default_factory=list)
+class ModelsResponse(BaseModel):
+    """``GET /models`` payload: mental models + active runtime configuration."""
+    mental_models: list[ModelInfo] = Field(default_factory=list)
     system1_runtime: dict[str, Any] = Field(default_factory=dict)
     system2_runtime: dict[str, Any] = Field(default_factory=dict)
 

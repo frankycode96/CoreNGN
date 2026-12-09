@@ -643,7 +643,7 @@ class CodeGraphService:
     def resolve_scope_by_hint(self, repo_hint: str | None) -> str | None:
         """Best-effort resolution of a repo name, path, or scope ID to an indexed ``scope``."""
         cleaned = (repo_hint or "").strip()
-        if not cleaned or cleaned.lower() in {"omp", "global", "default", "workspace:default"}:
+        if not cleaned or cleaned.lower() in {"global", "default", "workspace:default"}:
             return None
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT scope, root FROM kg_scopes").fetchall()

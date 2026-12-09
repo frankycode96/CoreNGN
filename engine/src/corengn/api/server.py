@@ -20,11 +20,11 @@ import from :mod:`corengn.server` directly.
 Implements the CoreNGN Exobrain HTTP surface (Phase A):
 
 * ``GET /recall`` + ``POST /recall``  — hybrid FTS5 BM25 + CPU vector cosine + RRF
-  (k=60) recall mapped onto OMP Mental Models with a strict **< 300 token** ceiling.
+  (k=60) recall mapped onto mental models with a strict **< 300 token** ceiling.
 * ``POST /retain``                    — transient-reasoning stripping, System-1 gating
   (route/score/noul + 5-layer AST sandbox when Python code is detected), and atomic
   persistence into the SQLite WAL tiers.
-* ``GET /health`` + ``GET /models``   — zero-VRAM health probe & OMP model registry.
+* ``GET /health`` + ``GET /models``   — zero-VRAM health probe & mental-model registry.
 * ``/ws/tracer`` (WebSocket)          — live TracerEvent frames with ring-buffer replay
   plus client commands (``ping``, ``intercept``, ``resume``).
 * ``/ws/tracer/sse`` + ``/telemetry/stream`` — SSE variants of the same event bus.

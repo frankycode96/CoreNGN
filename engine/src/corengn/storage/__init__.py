@@ -11,5 +11,5 @@ from corengn.storage.engine import (  # noqa: F401
     default_engine_path,
 )
 from corengn.storage.mental_models import (  # noqa: F401
-    OmpMentalModelMapper,
+    MentalModelMapper,
 )

@@ -3,7 +3,7 @@
 Covers the four acceptance groups for the CoreNGN Exobrain daemon:
 1. ``GET /health`` (zero-VRAM + WAL verification) and ``GET /models`` contract.
 2. ``POST /retain`` strips transient reasoning blocks and persists atomic tuples.
-3. ``GET|POST /recall`` honours the strict < 300 token ceiling and maps OMP Mental Models.
+3. ``GET|POST /recall`` honours the strict < 300 token ceiling and maps mental models.
 4. The ``/ws/tracer`` WebSocket streams live ``memory_transaction`` frames during
    retain/recall/pipeline activity (plus SSE route availability).
 """
@@ -170,7 +170,7 @@ class TestRecallTokenCeiling:
 
         rec = client.get("/recall?query=naming+style").json()
         assert rec["estimated_tokens"] < 300
-        # The mental_models map is keyed by the OMP taxonomy values.
+        # The mental_models map is keyed by the mental-model taxonomy values.
         models_map = rec["mental_models"]
         assert "project-conventions" in models_map
         # At least one item was recalled and mapped to a mental model.

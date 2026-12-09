@@ -3,7 +3,7 @@
 The canonical home for the HTTP surface of the CoreNGN local-first memory engine:
 
 * :mod:`corengn.server.hindsight_adapter` — the Hindsight protocol bridge translating
-  OMP turns/queries to/from ``declarative_facts`` and ``episodic_artifacts`` with a
+  agent turns/queries to/from ``declarative_facts`` and ``episodic_artifacts`` with a
   strict < 300 token recall ceiling, Mental Model mapping, and Git branch isolation.
 * :mod:`corengn.server.sse_bus` — the real-time tracer event bus (ring-buffer replay)
   plus shared SSE transport helpers.

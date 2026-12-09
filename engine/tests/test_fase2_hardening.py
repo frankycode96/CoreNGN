@@ -39,10 +39,10 @@ from agent_bridge.memory.engine import LocalMemoryEngine, validate_sql_identifie
 from agent_bridge.memory.episodic import EpisodicMemoryStore
 from agent_bridge.rlm.tools import RLMWorkspaceToolkit
 from agent_bridge.sandbox.validator import CodeSandboxValidator
-from corengn.api.schemas import OmpMentalModelType
+from corengn.api.schemas import MentalModelType
 from corengn.server.app import LOOPBACK_CORS_ORIGINS, create_app
 from corengn.storage.engine import MemoryEngine
-from corengn.storage.mental_models import OmpMentalModelMapper
+from corengn.storage.mental_models import MentalModelMapper
 
 
 # ---------------------------------------------------------------------------
@@ -558,11 +558,11 @@ class TestEndpointsMentalModelsRlmAndTelemetry:
             assert "weights" in exp_post and "candidates" in exp_post and "results" in exp_post
 
     def test_mental_models_zero_keyword_hits_defaults_to_project_decisions(self) -> None:
-        mapper = OmpMentalModelMapper()
+        mapper = MentalModelMapper()
         model, tier, category, pinned = mapper.classify_turn_to_mental_model(
             "Implemented the fast binary packet framing parser for local sockets."
         )
-        assert model is OmpMentalModelType.PROJECT_DECISIONS
+        assert model is MentalModelType.PROJECT_DECISIONS
         assert tier == "declarative"
         assert category == "decisions"
         assert pinned is False

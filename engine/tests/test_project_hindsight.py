@@ -33,9 +33,9 @@ def test_project_hindsight_relocation_and_isolation(tmp_path, monkeypatch):
         ctx.declarative.upsert_fact('decisions', 'quasar-wrong-branch', 'Wrong branch quasar procedure',
                                     repo_identifier=scope, git_branch='main')
         ctx.declarative.upsert_fact('decisions', 'quasar-global', 'Global quasar procedure',
-                                    repo_identifier='omp', git_branch='memory-branch')
+                                    repo_identifier='global', git_branch='memory-branch')
         ctx.declarative.upsert_fact('decisions', 'quasar-literal', 'Literal bank quasar procedure',
-                                    repo_identifier='omp', git_branch='main')
+                                    repo_identifier='test-bank', git_branch='main')
 
         def retain(bank, text, branch=None):
             payload = {'items': [{'content': text, 'document_id': text.split()[0]}]}
@@ -63,7 +63,7 @@ def test_project_hindsight_relocation_and_isolation(tmp_path, monkeypatch):
         assert not any(term in texts for term in ('Wrong branch', 'Global', 'Override'))
         assert 'Override' in recall(project_id, git_branch='feature/memory')
         assert recall(sibling['id']) == ''
-        assert 'Literal bank' in recall('omp')
+        assert 'Literal bank' in recall('test-bank')
         with ctx.engine.connection() as conn:
             docs = conn.execute('SELECT DISTINCT bank_id FROM hindsight_documents').fetchall()
             assert [row[0] for row in docs] == [scope]
