@@ -11,6 +11,7 @@ Translates agent conversation turns and recall queries to/from the CoreNGN memor
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -21,18 +22,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Deque, Optional
-
-from corengn.api.schemas import (
-    MentalModelType,
-    RecalledItem,
-    RecallResponse,
-    MemoryRetainRequest,
-    MemoryRetainResponse,
-)
-from corengn.server.sse_bus import TracerEventBus
-from corengn.storage.engine import assert_local_storage
-from corengn.storage.mental_models import MentalModelMapper
+from typing import Any
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.decision.local_heuristics import LocalHeuristicDecisionEngine
@@ -40,11 +30,20 @@ from agent_bridge.memory.curation import MemoryCurator
 from agent_bridge.memory.declarative import (
     DeclarativeFact,
     DeclarativeMemoryStore,
-    PinnedMemoryError,
 )
 from agent_bridge.memory.engine import LocalMemoryEngine
 from agent_bridge.memory.episodic import EpisodicMemoryStore, compute_recency_decay, manual_recall_tokens
 from agent_bridge.memory.injector import estimate_tokens
+from corengn.api.schemas import (
+    MemoryRetainRequest,
+    MemoryRetainResponse,
+    MentalModelType,
+    RecalledItem,
+    RecallResponse,
+)
+from corengn.server.sse_bus import TracerEventBus
+from corengn.storage.engine import assert_local_storage
+from corengn.storage.mental_models import MentalModelMapper
 
 # ---------------------------------------------------------------------------
 # Constants & transient-reasoning stripping
@@ -123,12 +122,10 @@ def detect_python_code(text: str) -> bool:
     ):
         return True
     # Also detect inline Python imports, dangerous calls, or dunder access
-    if re.search(
+    return bool(re.search(
         r"\b(?:import\s+[a-zA-Z_]|from\s+[a-zA-Z_.]+\s+import|eval\s*\(|exec\s*\(|compile\s*\(|__import__\s*\(|open\s*\(|getattr\s*\(|setattr\s*\(|delattr\s*\(|globals\s*\(|locals\s*\(|vars\s*\(|breakpoint\s*\(|input\s*\(|__builtins__|__subclasses__|__globals__|__code__|__class__|__bases__|__mro__)\b",
         text,
-    ):
-        return True
-    return False
+    ))
 
 
 def is_transient_payload(text: str) -> bool:
@@ -150,11 +147,9 @@ def is_transient_payload(text: str) -> bool:
         "--show-progress", "partial content", "octet-stream", "salvataggio in:",
         "saving to:", "k/s", "kb/s", "mb/s", "gb/s", "[+++++",
     )
-    if any(m in lower for m in ephemeral_markers):
-        if not any(k in lower for k in ("rule:", "convention:", "architecture:", "adr:", "standard:")):
-            return True
-
-    return False
+    return any(m in lower for m in ephemeral_markers) and not any(
+        k in lower for k in ("rule:", "convention:", "architecture:", "adr:", "standard:")
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -184,33 +179,29 @@ class CoreNGNServerContext:
         self.graph_service: Any | None = None
         self.started_at = time.monotonic()
         self.active_sessions: dict[str, dict[str, Any]] = {}
-        self.completed_sessions: Deque[dict[str, Any]] = deque(maxlen=50)
+        self.completed_sessions: deque[dict[str, Any]] = deque(maxlen=50)
         self.init_meta = init_meta
 
         # Real runtime telemetry state
         self._telemetry_lock = threading.Lock()
-        self._recall_latencies_ms: Deque[float] = deque(maxlen=200)
-        self._fsm_transition_times: Deque[float] = deque(maxlen=500)
+        self._recall_latencies_ms: deque[float] = deque(maxlen=200)
+        self._fsm_transition_times: deque[float] = deque(maxlen=500)
         self._total_ops: int = 0
         self._error_ops: int = 0
         self._last_cpu_time: float = time.process_time()
         self._last_wall_time: float = time.monotonic()
         self._telemetry_seq: int = 0
-        self.telemetry_ring: Deque[dict[str, Any]] = deque(maxlen=100)
+        self.telemetry_ring: deque[dict[str, Any]] = deque(maxlen=100)
 
     # -- lifecycle -----------------------------------------------------------
 
     def close(self) -> None:
         """Close the engine connection pool and optional graph service cleanly (idempotent)."""
         if self.graph_service is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self.graph_service.close()
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(Exception):
             self.engine.close()
-        except Exception:
-            pass
 
     @property
     def uptime_seconds(self) -> float:
@@ -246,7 +237,7 @@ class CoreNGNServerContext:
                     rss_pages = int(parts[1])
                     page_size = os.sysconf("SC_PAGE_SIZE")
                     return max(0, rss_pages * page_size)
-        except Exception:
+        except Exception:  # noqa: S110 - unsupported procfs falls back to the database size
             pass
         try:
             return int(self.engine.db_path.stat().st_size) if self.engine.db_path.exists() else 0
@@ -306,7 +297,7 @@ class CoreNGNServerContext:
             self.telemetry_ring.append(frame)
         return frame
 
-    def replay_telemetry(self, since_seq: Optional[int] = None) -> list[dict[str, Any]]:
+    def replay_telemetry(self, since_seq: int | None = None) -> list[dict[str, Any]]:
         with self._telemetry_lock:
             if since_seq is None:
                 return list(self.telemetry_ring)
@@ -338,7 +329,7 @@ class CoreNGNServerContext:
                   AND (git_branch IN ({placeholders}){branch_fallback})
                 ORDER BY pinned DESC, updated_at DESC, id DESC
                 LIMIT ?;
-                """,
+                """,  # noqa: S608 - branch placeholders and fixed fallback clauses only
                 [target_repo, *branches, -1 if evidence_terms is not None else max(limit * 4, 40)],
             ).fetchall()
 
@@ -390,23 +381,20 @@ class CoreNGNServerContext:
     def recall(
         self,
         query: str,
-        repo_identifier: Optional[str] = None,
-        git_branch: Optional[str] = None,
-        mental_model_filter: Optional[MentalModelType | str] = None,
+        repo_identifier: str | None = None,
+        git_branch: str | None = None,
+        mental_model_filter: MentalModelType | str | None = None,
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
         include_code_context: bool = False,
-        code_context_repo: Optional[str] = None,
+        code_context_repo: str | None = None,
         *, require_query_evidence: bool = False, exact_memory_scope: bool = False,
     ) -> RecallResponse:
         """Hybrid recall mapped onto mental models with a strict < 300 token ceiling."""
         started = time.perf_counter()
         ceiling = min(int(max_tokens), RECALL_TOKEN_CEILING)
         target_repo = (repo_identifier or self.engine.git_context.repo_identifier).strip()
-        if git_branch:
-            branches = [git_branch.strip()]
-        else:
-            branches = list(self.engine.git_context.visible_branches())
+        branches = [git_branch.strip()] if git_branch else list(self.engine.git_context.visible_branches())
         active_branch = branches[0] if branches else "default"
 
         # -- Declarative tier (taxonomy-weighted token scoring) -------------
@@ -645,8 +633,8 @@ class CoreNGNServerContext:
         stripped_chars = total_stripped + int(extra_stripped)
 
         # -- 3. Resolve mental model + Git scope ------------------------------
-        classified_model, _classified_tier, default_category, _default_pinned = self.mapper.classify_turn_to_mental_model(
-            cleaned_text or raw_text, request.mental_model
+        classified_model, _classified_tier, default_category, _default_pinned = (
+            self.mapper.classify_turn_to_mental_model(cleaned_text or raw_text, request.mental_model)
         )
         mental_model = classified_model
         target_repo = (request.repo_identifier or self.engine.git_context.repo_identifier).strip()
@@ -673,7 +661,7 @@ class CoreNGNServerContext:
         # Run 5-layer AST sandbox validation across cleaned_text and artifact/value
         code_to_validate = str(request.artifact or cleaned_text or "")
         sb = self.decision.sandbox.validate_artifact(code_to_validate)
-        sandbox_result: Optional[dict[str, Any]] = None
+        sandbox_result: dict[str, Any] | None = None
         if request.validate_code or detect_python_code(code_to_validate) or not sb.safe:
             sandbox_result = {
                 "safe": bool(sb.safe),
@@ -691,7 +679,7 @@ class CoreNGNServerContext:
             system1_verdict["sandbox"] = sandbox_result
 
         retained_at = datetime.now(timezone.utc)
-        expires_iso: Optional[str] = None
+        expires_iso: str | None = None
         if request.ttl_seconds is not None and request.policy == "ephemeral":
             from datetime import timedelta
 
@@ -764,26 +752,28 @@ class CoreNGNServerContext:
                 retained_at=retained_at,
             )
 
-        if not (request.category and request.key) and not request.pinned:
-            if is_transient_payload(cleaned_text or raw_text):
-                self.record_operation()
-                self.bus.publish_sync(
-                    event_type="memory_transaction",
-                    thread_id=f"retain:{uuid.uuid4().hex[:8]}",
-                    status="discarded",
-                    payload={"action": "retain", "reason": "transient_ephemeral_filtered"},
-                )
-                return MemoryRetainResponse(
-                    retained=False,
-                    mental_model=mental_model,
-                    tier="none",
-                    record_id=0,
-                    repo_identifier=target_repo,
-                    git_branch=target_branch,
-                    stripped_reasoning_chars=int(stripped_chars),
-                    system1_verdict=system1_verdict,
-                    retained_at=retained_at,
-                )
+        if (
+            not (request.category and request.key) and not request.pinned
+            and is_transient_payload(cleaned_text or raw_text)
+        ):
+            self.record_operation()
+            self.bus.publish_sync(
+                event_type="memory_transaction",
+                thread_id=f"retain:{uuid.uuid4().hex[:8]}",
+                status="discarded",
+                payload={"action": "retain", "reason": "transient_ephemeral_filtered"},
+            )
+            return MemoryRetainResponse(
+                retained=False,
+                mental_model=mental_model,
+                tier="none",
+                record_id=0,
+                repo_identifier=target_repo,
+                git_branch=target_branch,
+                stripped_reasoning_chars=int(stripped_chars),
+                system1_verdict=system1_verdict,
+                retained_at=retained_at,
+            )
 
         # -- 5b. Persist atomic tuples into SQLite WAL tiers ------------------
         if route.chosen == "declarative" or (request.category and request.key):
@@ -851,7 +841,7 @@ class CoreNGNServerContext:
                         repo_hint=graph_scope if exact_graph_scope else target_repo,
                         exact_scope=exact_graph_scope,
                     )
-            except Exception:
+            except Exception:  # noqa: S110 - optional graph linking cannot fail a persisted retain
                 pass
         # -- 6. Emit live memory_transaction event on the tracer bus ---------
         self.bus.publish_sync(
@@ -889,7 +879,7 @@ class CoreNGNServerContext:
         )
 
     def merge_branch_memories(
-        self, source_branch: str, target_branch: str = "main", repo_identifier: Optional[str] = None
+        self, source_branch: str, target_branch: str = "main", repo_identifier: str | None = None
     ) -> dict[str, int]:
         """Promote validated feature-branch memories into the target (trunk) branch without data loss."""
         src = (source_branch or "").strip()
@@ -1008,7 +998,10 @@ class CoreNGNServerContext:
 
             if self.engine.sqlite_vec_enabled and src_ep_ids:
                 ph = ", ".join("?" for _ in src_ep_ids)
-                conn.execute(f"DELETE FROM vec_episodic WHERE artifact_id IN ({ph});", src_ep_ids)
+                conn.execute(
+                    f"DELETE FROM vec_episodic WHERE artifact_id IN ({ph});",  # noqa: S608 - only placeholders
+                    src_ep_ids,
+                )
             conn.execute(
                 "DELETE FROM episodic_artifacts WHERE repo_identifier=? AND git_branch=?",
                 (repo, src),

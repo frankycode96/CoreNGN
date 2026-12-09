@@ -19,7 +19,7 @@ from corengn.server.hindsight_adapter import CoreNGNServerContext
 from corengn.server.sse_bus import TracerEventBus
 
 __all__ = [
-    "create_app",
     "CoreNGNServerContext",
     "TracerEventBus",
+    "create_app",
 ]

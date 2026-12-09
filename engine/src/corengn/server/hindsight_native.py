@@ -27,21 +27,20 @@ import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_bridge.memory.git_context import resolve_git_context
 from corengn.api.schemas import (
     ConversationTurn,
-    MentalModelType,
     MemoryRetainRequest,
+    MentalModelType,
 )
 from corengn.server.hindsight_adapter import (
-    CoreNGNServerContext,
     RECALL_TOKEN_CEILING,
+    CoreNGNServerContext,
 )
 
 router = APIRouter(prefix="/v1/default/banks", tags=["hindsight-native"])
@@ -72,13 +71,15 @@ def _migrate_legacy_bank(conn: sqlite3.Connection) -> None:
     ):
         # Keep existing global identities and preserve both payloads on a collision.
         rows = conn.execute(
-            f"SELECT rowid, {key} FROM {table} WHERE {scope} = ? ORDER BY rowid", (legacy_bank,),
+            f"SELECT rowid, {key} FROM {table} WHERE {scope} = ? ORDER BY rowid",  # noqa: S608 - fixed identifiers
+            (legacy_bank,),
         ).fetchall()
         for row_id, old_key in rows:
             new_key = old_key
             suffix = 0
+            # Identifiers and the partition clause come only from the fixed migration tuple above.
             while conn.execute(
-                f"SELECT 1 FROM {table} AS target, {table} AS source "
+                f"SELECT 1 FROM {table} AS target, {table} AS source "  # noqa: S608 - fixed identifiers and clause
                 f"WHERE source.rowid = ? AND target.{key} = ? {partition} "
                 f"AND (target.{scope} = 'global' OR (target.{scope} = ? AND target.rowid != source.rowid))",
                 (row_id, new_key, legacy_bank),
@@ -86,7 +87,8 @@ def _migrate_legacy_bank(conn: sqlite3.Connection) -> None:
                 suffix += 1
                 new_key = f"{old_key}-migrated-{suffix}"
             conn.execute(
-                f"UPDATE {table} SET {scope} = 'global', {key} = ? WHERE rowid = ?", (new_key, row_id),
+                f"UPDATE {table} SET {scope} = 'global', {key} = ? WHERE rowid = ?",  # noqa: S608 - fixed identifiers
+                (new_key, row_id),
             )
 
     conn.execute(
@@ -155,7 +157,7 @@ def ensure_hindsight_tables(engine: Any) -> None:
 
 def get_ctx(request: Request) -> CoreNGNServerContext:
     """FastAPI dependency to extract CoreNGNServerContext from app.state."""
-    ctx: Optional[CoreNGNServerContext] = getattr(request.app.state, "corengn", None)
+    ctx: CoreNGNServerContext | None = getattr(request.app.state, "corengn", None)
     if ctx is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -172,14 +174,14 @@ def get_ctx(request: Request) -> CoreNGNServerContext:
 class BankUpsertRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    reflect_mission: Optional[str] = Field(None, alias="reflectMission")
-    retain_mission: Optional[str] = Field(None, alias="retainMission")
+    reflect_mission: str | None = Field(None, alias="reflectMission")
+    retain_mission: str | None = Field(None, alias="retainMission")
 
 
 class BankResponse(BaseModel):
     bank_id: str
-    reflect_mission: Optional[str] = None
-    retain_mission: Optional[str] = None
+    reflect_mission: str | None = None
+    retain_mission: str | None = None
     created_at: str
     updated_at: str
 
@@ -187,12 +189,12 @@ class BankResponse(BaseModel):
 class MentalModelCreateRequest(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    id: Optional[str] = None
+    id: str | None = None
     name: str
     source_query: str = Field(..., alias="sourceQuery")
     tags: list[str] = Field(default_factory=list)
-    max_tokens: Optional[int] = Field(None, alias="maxTokens")
-    trigger: Optional[dict[str, Any]] = None
+    max_tokens: int | None = Field(None, alias="maxTokens")
+    trigger: dict[str, Any] | None = None
 
 
 class MentalModelResponse(BaseModel):
@@ -201,35 +203,35 @@ class MentalModelResponse(BaseModel):
     name: str
     source_query: str
     tags: list[str]
-    max_tokens: Optional[int] = None
-    trigger: Optional[dict[str, Any]] = None
+    max_tokens: int | None = None
+    trigger: dict[str, Any] | None = None
     content: str = ""
     created_at: str
     updated_at: str
-    last_refreshed_at: Optional[str] = None
+    last_refreshed_at: str | None = None
 
 
 class RecallRequestBody(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    query: Optional[str] = None
-    q: Optional[str] = None
-    types: Optional[list[str]] = None
-    max_tokens: Optional[int] = Field(None, alias="maxTokens")
-    budget: Optional[str] = None
-    tags: Optional[list[str]] = None
-    tags_match: Optional[str] = Field(None, alias="tagsMatch")
-    limit: Optional[int] = 10
+    query: str | None = None
+    q: str | None = None
+    types: list[str] | None = None
+    max_tokens: int | None = Field(None, alias="maxTokens")
+    budget: str | None = None
+    tags: list[str] | None = None
+    tags_match: str | None = Field(None, alias="tagsMatch")
+    limit: int | None = 10
 
 
 class ReflectRequestBody(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    query: Optional[str] = None
-    context: Optional[str] = None
-    budget: Optional[str] = "low"
-    tags: Optional[list[str]] = None
-    tags_match: Optional[str] = Field(None, alias="tagsMatch")
+    query: str | None = None
+    context: str | None = None
+    budget: str | None = "low"
+    tags: list[str] | None = None
+    tags_match: str | None = Field(None, alias="tagsMatch")
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +314,8 @@ async def upsert_bank(
             (bank_id, reflect_mission, retain_mission, now_iso, now_iso),
         )
         row = conn.execute(
-            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at FROM hindsight_banks WHERE bank_id = ?;",
+            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at "
+            "FROM hindsight_banks WHERE bank_id = ?;",
             (bank_id,),
         ).fetchone()
 
@@ -333,7 +336,8 @@ async def list_banks(
     """List all configured memory banks."""
     with ctx.engine.connection() as conn:
         rows = conn.execute(
-            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at FROM hindsight_banks ORDER BY bank_id ASC;"
+            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at "
+            "FROM hindsight_banks ORDER BY bank_id ASC;"
         ).fetchall()
 
     banks = [
@@ -357,7 +361,8 @@ async def get_bank(
     """Fetch bank metadata by bank_id."""
     with ctx.engine.connection() as conn:
         row = conn.execute(
-            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at FROM hindsight_banks WHERE bank_id = ?;",
+            "SELECT bank_id, reflect_mission, retain_mission, created_at, updated_at "
+            "FROM hindsight_banks WHERE bank_id = ?;",
             (bank_id,),
         ).fetchone()
 
@@ -519,9 +524,11 @@ async def create_mental_model(
                 tags_json = excluded.tags_json,
                 max_tokens = excluded.max_tokens,
                 trigger_json = excluded.trigger_json,
-                content = CASE WHEN excluded.content != '' THEN excluded.content ELSE hindsight_mental_models.content END,
+                content = CASE WHEN excluded.content != ''
+                    THEN excluded.content ELSE hindsight_mental_models.content END,
                 updated_at = excluded.updated_at,
-                last_refreshed_at = CASE WHEN excluded.content != '' THEN excluded.last_refreshed_at ELSE hindsight_mental_models.last_refreshed_at END;
+                last_refreshed_at = CASE WHEN excluded.content != ''
+                    THEN excluded.last_refreshed_at ELSE hindsight_mental_models.last_refreshed_at END;
             """,
             (
                 model_id,
@@ -729,10 +736,7 @@ async def retain_memories(
 
     items_raw = body.get("items")
     if items_raw is None:
-        if "content" in body or "text" in body or "turns" in body:
-            items_raw = [body]
-        else:
-            items_raw = []
+        items_raw = [body] if "content" in body or "text" in body or "turns" in body else []
     elif not isinstance(items_raw, list):
         items_raw = [items_raw]
 
@@ -775,7 +779,8 @@ async def retain_memories(
             with ctx.engine.connection() as conn:
                 conn.execute(
                     """
-                    INSERT INTO hindsight_documents (id, bank_id, tags_json, content, metadata_json, created_at, updated_at)
+                    INSERT INTO hindsight_documents
+                        (id, bank_id, tags_json, content, metadata_json, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(bank_id, id) DO UPDATE SET
                         tags_json = excluded.tags_json,
@@ -867,7 +872,7 @@ async def recall_memories(
     limit = max(1, int(body.get("limit") or 10))
 
     types_val = body.get("types")
-    mm_filter: Optional[MentalModelType] = None
+    mm_filter: MentalModelType | None = None
     if isinstance(types_val, list):
         for t in types_val:
             tl = str(t).lower()
@@ -902,7 +907,10 @@ async def recall_memories(
         require_query_evidence=True,
     )
 
-    if project is None and not resp.items and not resp.context_payload and bank_id != ctx.engine.git_context.repo_identifier:
+    if (
+        project is None and not resp.items and not resp.context_payload
+        and bank_id != ctx.engine.git_context.repo_identifier
+    ):
         resp_fallback = ctx.recall(
             query=query,
             repo_identifier=ctx.engine.git_context.repo_identifier,
@@ -963,8 +971,8 @@ async def recall_memories(
 @router.get("/{bank_id}/memories/list")
 async def list_memories(
     bank_id: str,
-    type: Optional[str] = Query(None),
-    q: Optional[str] = Query(None),
+    type: str | None = Query(None),
+    q: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     ctx: CoreNGNServerContext = Depends(get_ctx),

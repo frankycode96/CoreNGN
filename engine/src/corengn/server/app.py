@@ -25,13 +25,15 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
+from corengn_kernel.security import configure_local_daemon_security
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from agent_bridge.memory.declarative import PinnedMemoryError
+from agent_bridge.orchestrator.graph import HybridAgentBridgeRunner
+from agent_bridge.orchestrator.state import BridgeGraphState
 from corengn import __version__ as CORENGN_VERSION
 from corengn.api.schemas import (
     BranchMergeRequest,
@@ -40,27 +42,31 @@ from corengn.api.schemas import (
     MemoryForgetRequest,
     MemoryPinRequest,
     MemoryPruneRequest,
+    MemoryRetainRequest,
+    MemoryRetainResponse,
     MentalModelType,
     ModelInfo,
     ModelsResponse,
-    RecallResponse,
-    MemoryRetainRequest,
-    MemoryRetainResponse,
     PipelineRunRequest,
     PipelineRunResponse,
+    RecallResponse,
     TimeTravelInterceptRequest,
     TimeTravelResumeRequest,
 )
 from corengn.graph import CodeGraphService, build_graph_router
 from corengn.server.hindsight_adapter import (
-    CoreNGNServerContext,
     MENTAL_MODEL_TO_CATEGORY,
     RECALL_TOKEN_CEILING,
+    CoreNGNServerContext,
 )
 from corengn.server.hindsight_native import (
     ensure_hindsight_tables,
+)
+from corengn.server.hindsight_native import (
     router as hindsight_native_router,
 )
+from corengn.server.project_registry import ProjectRegistry
+from corengn.server.project_routes import build_project_router
 from corengn.server.sse_bus import (
     client_disconnected,
     serialize_tracer_event,
@@ -68,13 +74,6 @@ from corengn.server.sse_bus import (
     sse_headers,
 )
 from corengn.storage.engine import SCHEMA_VERSION
-from corengn_kernel.security import configure_local_daemon_security
-
-from agent_bridge.memory.declarative import PinnedMemoryError
-from corengn.server.project_registry import ProjectRegistry
-from corengn.server.project_routes import build_project_router
-from agent_bridge.orchestrator.graph import HybridAgentBridgeRunner
-from agent_bridge.orchestrator.state import BridgeGraphState
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +92,7 @@ ALLOWED_HOSTS: list[str] = [
 ]
 
 
-def _extract_bearer_token(auth_header: Optional[str], query_token: Optional[str] = None) -> str:
+def _extract_bearer_token(auth_header: str | None, query_token: str | None = None) -> str:
     """Extract Bearer token from Authorization header or query parameter."""
     if auth_header:
         parts = auth_header.strip().split(None, 1)
@@ -126,7 +125,7 @@ def _apply_intercept(
     ctx: CoreNGNServerContext,
     thread_id: str,
     cmd: dict[str, Any],
-    session: Optional[dict[str, Any]],
+    session: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Pause an in-flight pipeline thread (time-travel intercept)."""
     if session is None or not session.get("active"):
@@ -198,7 +197,7 @@ def _drive_pipeline(
         "audit_trail": [],
     }
 
-    def _session() -> Optional[dict[str, Any]]:
+    def _session() -> dict[str, Any] | None:
         return ctx.active_sessions.get(thread_id)
 
     def _wait_for_resume(node_name: str) -> bool:
@@ -335,7 +334,7 @@ def _format_explain_report(report: Any, latency_ms: float) -> dict[str, Any]:
     }
 
 
-def _parse_since_seq(request_or_ws: Any, explicit_since: Optional[int] = None) -> Optional[int]:
+def _parse_since_seq(request_or_ws: Any, explicit_since: int | None = None) -> int | None:
     if explicit_since is not None:
         return int(explicit_since)
     raw_query = request_or_ws.query_params.get("since_seq")
@@ -381,7 +380,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         app,
         allowed_hosts=ALLOWED_HOSTS,
         cors_origins=LOOPBACK_CORS_ORIGINS,
-        bearer_token_env="CORENGN_AUTH_TOKEN",
+        bearer_token_env="CORENGN_AUTH_TOKEN",  # noqa: S106 - environment variable name, not a credential
         exempt_paths=("/health",),
     )
 
@@ -451,11 +450,11 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
 
     @app.get("/recall", response_model=RecallResponse)
     async def hindsight_recall(
-        query: Optional[str] = None,
-        q: Optional[str] = None,
-        repo_identifier: Optional[str] = None,
-        git_branch: Optional[str] = None,
-        mental_model: Optional[str] = None,
+        query: str | None = None,
+        q: str | None = None,
+        repo_identifier: str | None = None,
+        git_branch: str | None = None,
+        mental_model: str | None = None,
         max_tokens: int = RECALL_TOKEN_CEILING,
         limit: int = 10,
         include_code_context: bool = False,
@@ -490,7 +489,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             body = {}
         if not isinstance(body, dict):
             body = {}
-        params = {k: v for k, v in request.query_params.items()}
+        params = dict(request.query_params.items())
         merged = {**params, **body}
         effective_query = str(merged.get("query") or merged.get("q") or "").strip()
         if not effective_query:
@@ -567,7 +566,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         ws_session_id = f"ws:{uuid.uuid4().hex[:12]}"
         since_seq = _parse_since_seq(websocket)
         queue = ctx.bus.subscribe()
-        send_task: Optional[asyncio.Task[None]] = None
+        send_task: asyncio.Task[None] | None = None
         try:
             welcome = {
                 "type": "welcome",
@@ -631,7 +630,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         await _handle_tracer_websocket(websocket)
 
     @app.get("/ws/tracer/sse")
-    async def ws_tracer_sse(request: Request, since_seq: Optional[int] = None) -> StreamingResponse:
+    async def ws_tracer_sse(request: Request, since_seq: int | None = None) -> StreamingResponse:
         """SSE variant of the tracer bus (replay frame + live events + periodic `:ping`)."""
         effective_since = _parse_since_seq(request, since_seq)
 
@@ -658,8 +657,11 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         )
 
     @app.get("/telemetry/stream")
-    async def telemetry_stream(request: Request, since_seq: Optional[int] = None) -> StreamingResponse:
-        """Real-time TelemetryMetrics SSE stream with `seq`, `event`, `data`, `:ping` heartbeat, and `since_seq` replay."""
+    async def telemetry_stream(request: Request, since_seq: int | None = None) -> StreamingResponse:
+        (
+            "Real-time TelemetryMetrics SSE stream with `seq`, `event`, `data`, "
+            "`:ping` heartbeat, and `since_seq` replay."
+        )
         effective_since = _parse_since_seq(request, since_seq)
 
         async def _metrics_stream():
@@ -769,7 +771,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     @app.get("/memory/facts")
     @app.get("/facts")
     async def memory_facts(
-        category: Optional[str] = None, limit: int = 50
+        category: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
         """List declarative facts (filtered in SQL when `category` is supplied)."""
         cat_clean = category.strip().lower() if category and category.strip() else None
@@ -883,7 +885,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     @app.get("/memory/explain", response_model=dict[str, Any])
     @app.get("/explain", response_model=dict[str, Any])
     async def memory_explain(
-        query: Optional[str] = None, q: Optional[str] = None, top_k: int = 5
+        query: str | None = None, q: str | None = None, top_k: int = 5
     ) -> dict[str, Any] | JSONResponse:
         """Explain why a record was recalled (curation provenance + RRF/BM25/Vector breakdown)."""
         effective_query = (query or q or "").strip()
@@ -915,7 +917,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             body = {}
         if not isinstance(body, dict):
             body = {}
-        params = {k: v for k, v in request.query_params.items()}
+        params = dict(request.query_params.items())
         merged = {**params, **body}
         effective_query = str(merged.get("query") or merged.get("q") or "").strip()
         top_k = int(merged.get("top_k", 5))
@@ -941,7 +943,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     # Git branch scoping: listing + speculative merge promotion
     # ------------------------------------------------------------------
 
-    def _list_branches_sync(repo_identifier: Optional[str]) -> dict[str, Any]:
+    def _list_branches_sync(repo_identifier: str | None) -> dict[str, Any]:
         target_repo = (repo_identifier or ctx.engine.git_context.repo_identifier).strip()
         with ctx.engine.connection() as conn:
             fact_rows = conn.execute(
@@ -975,7 +977,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         }
 
     @app.get("/memory/branches")
-    async def memory_branches(repo_identifier: Optional[str] = None) -> dict[str, Any]:
+    async def memory_branches(repo_identifier: str | None = None) -> dict[str, Any]:
         """List active Git branches with per-branch fact/episode counts."""
         return await asyncio.to_thread(_list_branches_sync, repo_identifier)
 

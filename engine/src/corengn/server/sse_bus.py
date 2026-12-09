@@ -16,23 +16,19 @@ Design invariants:
 
 from __future__ import annotations
 
-import asyncio
 import json
-import threading
-import time
-import uuid
-from collections import deque
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Deque, Optional
+from typing import Any
+
+from corengn_kernel.sse import (
+    RingEventBus,
+)
+from corengn_kernel.sse import _enqueue_nowait as _enqueue_nowait
+from corengn_kernel.sse import sse_comment_ping as sse_comment_ping
+from corengn_kernel.sse import sse_headers as sse_headers
 
 # Re-exported so consumers can reference the frame schema from this module.
 from corengn.api.schemas import TracerEvent  # noqa: F401
-from corengn_kernel.sse import (
-    RingEventBus,
-    _enqueue_nowait,
-    sse_comment_ping,
-    sse_headers,
-)
 
 
 class TracerEventBus(RingEventBus[dict[str, Any]]):
@@ -52,7 +48,7 @@ class TracerEventBus(RingEventBus[dict[str, Any]]):
         self,
         event_or_type: Any = None,
         thread_id: str = "default",
-        node_name: Optional[str] = None,
+        node_name: str | None = None,
         status: str = "ok",
         payload: dict[str, Any] | None = None,
         **extra: Any,
@@ -76,7 +72,7 @@ class TracerEventBus(RingEventBus[dict[str, Any]]):
         self,
         event_or_type: Any = None,
         thread_id: str = "default",
-        node_name: Optional[str] = None,
+        node_name: str | None = None,
         status: str = "ok",
         payload: dict[str, Any] | None = None,
         **extra: Any,

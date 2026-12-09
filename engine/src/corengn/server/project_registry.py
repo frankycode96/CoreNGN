@@ -7,7 +7,6 @@ from uuid import uuid4
 from agent_bridge.memory.git_context import resolve_git_context
 from corengn.graph.service import CodeGraphService, GraphValidationError
 
-
 _DDL = """
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
@@ -101,9 +100,9 @@ class ProjectRegistry:
         project_id, name, root, memory_scope, moved_at, scope, indexed_at, started_at = row
         available = self._available(root)
         fresh = available and bool(indexed_at) and (not moved_at or (bool(started_at) and started_at > moved_at))
-        return dict(id=project_id, name=name, root=root, memory_scope=memory_scope, available=available,
-                    graph_state='indexed' if fresh else 'stale' if moved_at or scope else 'unindexed',
-                    graph_scope=scope if fresh else None)
+        return {'id': project_id, 'name': name, 'root': root, 'memory_scope': memory_scope, 'available': available,
+                    'graph_state': 'indexed' if fresh else 'stale' if moved_at or scope else 'unindexed',
+                    'graph_scope': scope if fresh else None}
 
     def list(self) -> list[dict]:
         with self.graph.pool.connection() as conn:
@@ -133,7 +132,7 @@ class ProjectRegistry:
         if not matches:
             return {'status': 'unknown'}
         if len(matches) > 1:
-            return {'status': 'ambiguous', 'candidates': [dict(id=p['id'], name=p['name']) for p in matches]}
+            return {'status': 'ambiguous', 'candidates': [{'id': p['id'], 'name': p['name']} for p in matches]}
         project = matches[0]
         if not project['available']:
             return {'status': 'unavailable', 'id': project['id']}
