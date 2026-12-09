@@ -11,7 +11,7 @@
 
 *Stop letting runaway prompts eat your local LLM's KV-cache. CoreNGN gives your local coding agents structured long-term memory, sub-millisecond AST gating, and surgical context retrieval—without allocating a single megabyte of GPU VRAM.*
 
-[Why CoreNGN?](#-the-problem-were-solving) • [Monorepo Layout](#-monorepo-layout) • [Architecture](#-how-it-works-under-the-hood) • [Code Graph](#-code-knowledge-graph--project-registry) • [Quickstart](#-get-started-in-60-seconds) • [CLI Commands](#-command-line-toolkit) • [Desktop GUI](#-desktop-gui-avalonia-client) • [OMP Integration](#-working-with-omp--local-runtimes) • [Pi Extension](#-pi-integration-code-graph-extension)
+[Why CoreNGN?](#-the-problem-were-solving) • [Monorepo Layout](#-monorepo-layout) • [Architecture](#-how-it-works-under-the-hood) • [Code Graph](#-code-knowledge-graph--project-registry) • [Quickstart](#-get-started-in-60-seconds) • [CLI Commands](#-command-line-toolkit) • [Desktop GUI](#-desktop-gui-avalonia-client) • [Agent Integration](#-working-with-hindsight-compatible-agents) • [Pi Extension](#-pi-integration-code-graph-extension)
 
 ---
 
@@ -54,14 +54,14 @@ CoreNGN/
 │   ├── CoreNGN.UI.Foundation/ # shared Avalonia UI foundation
 │   └── ngn-graph/           #   dependency-free SQLite+FTS5 knowledge-graph store & CTE queries
 ├── integrations/pi/         # Pi coding-agent Code Graph extension (codegraph.ts)
-├── adapters/omp/            # OMP Exobrain/Hindsight configuration template
+├── adapters/hindsight/     # Hindsight-compatible agent configuration template
 ├── examples/                # runnable task & config samples
 └── .env.example             # all daemon/UI/engine environment keys, documented
 ```
 
 - **`engine/`** owns the `corengn serve` / `corengn run` / `corengn doctor` runtime: SQLite WAL persistence, FTS5 BM25 + RRF retrieval, mental-model taxonomy, Git branch scoping, and the REST/SSE/WebSocket telemetry daemon.
 - **`ui-desktop/`** is a zero-bloat native desktop console (Avalonia 11) that talks to the daemon over HTTP + WebSocket: live tracer canvas, memory vault, runtime doctor, Time Travel intercept/resume, and an Explain panel with token-budget breakdowns.
-- **`adapters/omp/`** ships `config.sample.yml` — drop-in Hindsight provider configuration for OMP (auto-retain every 3 turns, strict 299-token recall ceiling).
+- **`adapters/hindsight/`** ships `config.sample.yml` — sample configuration for Hindsight-compatible agents (auto-retain every 3 turns, strict 299-token recall ceiling).
 
 ---
 
@@ -147,7 +147,7 @@ curl -s http://127.0.0.1:8765/health
 # {"status":"ok","wal_status":"WAL","vram_bytes_used":0,"active_sessions":0,…}
 ```
 
-Daemon endpoints: `/health` · `/models` · `/recall` · `/retain` (OMP Hindsight) · `/pipeline/run|intercept|resume` (Time Travel) · `/projects` (project registry) · `/graph/*` (Code Graph: index, search, neighbors, path, impact, context, export-html, purge) · `/v1/default/banks/{bank}/memories|documents` (Hindsight-native API) · streams on `/ws/tracer` (WebSocket), `/telemetry/stream` + `/ws/tracer/sse` (SSE).
+Daemon endpoints: `/health` · `/models` · `/recall` · `/retain` (Hindsight) · `/pipeline/run|intercept|resume` (Time Travel) · `/projects` (project registry) · `/graph/*` (Code Graph: index, search, neighbors, path, impact, context, export-html, purge) · `/v1/default/banks/{bank}/memories|documents` (Hindsight-native API) · streams on `/ws/tracer` (WebSocket), `/telemetry/stream` + `/ws/tracer/sse` (SSE).
 
 ---
 
@@ -258,9 +258,9 @@ For teams sharing state reports or running on headless CI machines, CoreNGN expo
 
 ---
 
-## 🤝 Working with OMP & Local Runtimes
+## 🤝 Working with Hindsight-compatible Agents
 
-CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures like **OMP**:
+CoreNGN can provide memory to **Hindsight-compatible agents**, including planner–executor workflows:
 
 - **Cloud Planner (e.g. Gemini 4 Argon / Gemini 3.8 Flash):** High-level architectural reasoning, decomposing projects into micro-tasks.
 - **Local Executor (e.g. Qwen 3.8 27B / LLaMA 3.1 8B via llama-swap / Ollama):** Fast, local code writing on your GPU.
@@ -269,9 +269,9 @@ CoreNGN was engineered to power **Hierarchical Planner-Executor** architectures 
   2. Blocks syntax errors, dangerous `eval`/`os.system` calls, and `# TODO` placeholders via the 5-layer sandbox.
   3. Caches validated solutions with RRF ($k=60$) so future sub-tasks build on past work deterministically.
 
-### OMP Adapter Configuration
+### Hindsight Adapter Configuration
 
-Copy [`adapters/omp/config.sample.yml`](adapters/omp/config.sample.yml) into your OMP workspace and point the Hindsight provider at the daemon:
+Copy [`adapters/hindsight/config.sample.yml`](adapters/hindsight/config.sample.yml) into your agent’s configuration and point its Hindsight provider at the daemon:
 
 ```yaml
 memory:
@@ -280,7 +280,7 @@ memory:
   auto_retain: true                 # ingest every N turns via POST /retain
   retain_frequency_turns: 3
   token_ceiling: 299                # strict < 300-token recall budget
-  mental_models:                    # OMP taxonomy mapping
+  mental_models:                    # mental-model taxonomy mapping
     - user-preferences
     - project-conventions
     - project-decisions
@@ -327,7 +327,7 @@ CoreNGN ships with an exhaustive, zero-mock test suite:
 dotnet test ui-desktop/CoreNGN.UI.sln -c Release
 ```
 
-The Phase E E2E harness (`engine/tests/test_phase_e_e2e_integration.py`) spawns the *real* `corengn serve` daemon on an ephemeral port with an isolated SQLite WAL database and verifies: OMP retain/recall under the 300-token ceiling, live `/ws/tracer` WebSocket + `/telemetry/stream` SSE frames for every macro-FSM node transition, Time Travel intercept → resume (human-in-the-loop), the Zero-VRAM invariant, graceful SIGTERM shutdown, and `PRAGMA integrity_check` on the WAL database.
+The Phase E E2E harness (`engine/tests/test_phase_e_e2e_integration.py`) spawns the *real* `corengn serve` daemon on an ephemeral port with an isolated SQLite WAL database and verifies: retain/recall under the 300-token ceiling, live `/ws/tracer` WebSocket + `/telemetry/stream` SSE frames for every macro-FSM node transition, Time Travel intercept → resume (human-in-the-loop), the Zero-VRAM invariant, graceful SIGTERM shutdown, and `PRAGMA integrity_check` on the WAL database.
 
 Every single component—from cross-platform `sqlite-vec` loading (macOS ARM64, Linux x86_64), AST sandboxing, RRF ranking math, Git branch isolation, to 4-node LangGraph FSM convergence—is deterministically verified on every commit.
 

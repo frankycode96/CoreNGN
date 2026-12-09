@@ -1,4 +1,4 @@
-# OMP Exobrain / Hindsight Configuration Template
+# Hindsight-compatible agent configuration template
 memory:
   provider: hindsight
   endpoint: http://127.0.0.1:8765

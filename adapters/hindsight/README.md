@@ -1,6 +1,6 @@
-# CoreNGN × OMP (Oh My Pi) Exobrain Adapter
+# CoreNGN Hindsight Adapter
 
-This directory contains the configuration template that links an **OMP** agent to a local
+This directory contains the configuration template that links a **Hindsight-compatible agent orchestrator** to a local
 **CoreNGN Exobrain** daemon. The daemon is a Hindsight-compatible, zero-VRAM REST/SSE/WS
 server: it persists durable memory into SQLite WAL tiers and streams every transaction on a
 real-time tracer bus.
@@ -13,7 +13,7 @@ From the repository root (or with `corengn` installed from `engine/`):
 # Bind to localhost only (default) — safe for single-machine development.
 corengn serve --host 127.0.0.1 --port 8765
 
-# Or, if you want OMP on another machine of the same LAN/Tailscale to reach it:
+# Or, if the agent runs on another machine of the same LAN/Tailscale to reach it:
 corengn serve --host <tailscale-ip> --port 8765
 ```
 
@@ -25,16 +25,16 @@ Endpoints: /health  /models  /recall  /retain
 Streams:   /ws/tracer (WS)  /ws/tracer/sse + /telemetry/stream (SSE)
 ```
 
-Verify it is up before linking OMP:
+Verify it is up before connecting your agent:
 
 ```bash
 curl -s http://127.0.0.1:8765/health | python3 -m json.tool
 # → { "status": "ok", "wal_status": "WAL", "vram_bytes_used": 0, ... }
 ```
 
-## 2. Link OMP to the daemon
+## 2. Connect your agent to the daemon
 
-Copy `config.sample.yml` into your OMP project (e.g. `.omp/config.yml`) and adjust:
+Copy `config.sample.yml` into your agent’s configuration and adjust:
 
 | Key | Meaning | Default |
 | --- | ------- | ------- |
@@ -43,7 +43,7 @@ Copy `config.sample.yml` into your OMP project (e.g. `.omp/config.yml`) and adju
 | `auto_retain` | Automatically POST durable turns to `/retain`. | `true` |
 | `retain_frequency_turns` | Retain at most once every N conversation turns (rate limit). | `3` |
 | `token_ceiling` | Hard recall ceiling — responses are strictly `< 300` tokens. | `299` |
-| `mental_models` | Which OMP Mental Models to expose on `/recall`. | all three |
+| `mental_models` | Which mental models to expose on `/recall`. | all three |
 
 ### Localhost (same machine)
 
@@ -55,7 +55,7 @@ memory:
 
 ### Tailscale (remote / multi-machine)
 
-Use the daemon's MagicDNS name or Tailscale IP so OMP can reach it across machines without
+Use the daemon's MagicDNS name or Tailscale IP so the agent can reach it across machines without
 exposing a public port:
 
 ```yaml
@@ -64,7 +64,7 @@ memory:
   endpoint: http://corengn.tailnet-1234.ts.net:8765   # or http://100.x.y.z:8765
 ```
 
-> The daemon enables CORS (`allow_origins=["*"]`) so browser-based OMP dashboards and the
+> The daemon enables CORS (`allow_origins=["*"]`) so browser-based agent dashboards and the
 > Tailscale interface both work out of the box. For untrusted networks, restrict `--host` to
 > your Tailscale interface rather than `0.0.0.0`.
 
@@ -114,10 +114,10 @@ curl -s http://127.0.0.1:8765/memory/branches | python3 -m json.tool
 
 ## 4. Mental Models & branch isolation
 
-The daemon maps OMP's three Mental Models onto CoreNGN declarative tiers:
+The daemon maps the three mental models onto CoreNGN declarative tiers:
 
-| OMP Mental Model | Category | Memory type | Semantics |
-| ---------------- | -------- | ----------- | --------- |
+| Mental model | Category | Memory type | Semantics |
+| ------------ | -------- | ----------- | --------- |
 | `user-preferences` | `preferences` | `PREFERENCE` | Stylistic, mutable preferences. |
 | `project-conventions` | `conventions` | `RULE` | Immutable constraints (auto-pinned). |
 | `project-decisions` | `decisions` | `FACT` | Recorded architectural decisions & experiences. |
@@ -139,7 +139,7 @@ event with `action="branch_merge"`.
 
 | Symptom | Check |
 | ------- | ----- |
-| `/health` unreachable from OMP | Confirm `--host` matches the interface OMP uses (localhost vs Tailscale IP). |
+| `/health` unreachable from the agent | Confirm `--host` matches the interface the agent uses (localhost vs Tailscale IP). |
 | Retains not appearing in recall | Ensure `auto_retain: true`, and that turns contain durable content (transient `<thinking>`/tracebacks are stripped before persist). |
 | Recall payload looks truncated | Expected — every response is hard-capped at `< 300` tokens (`token_ceiling`). Raise the query specificity, not the ceiling. |
 | `409 pinned_memory_conflict` on retain | A pinned rule already exists for that `(repo, branch, category, key)`; pass `pinned=false` to unpin first or use `/memory/pin`. |
