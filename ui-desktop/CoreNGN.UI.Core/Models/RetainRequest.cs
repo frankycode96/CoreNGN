@@ -1,9 +1,9 @@
 namespace CoreNGN.UI.Core.Models;
 
-/// <summary><c>POST /retain</c> — OMP conversation-turn / FSM-artifact ingestion with System-1 gating.</summary>
-public sealed record OmpRetainRequest
+/// <summary><c>POST /retain</c> — agent conversation-turn / FSM-artifact ingestion with System-1 gating.</summary>
+public sealed record RetainRequest
 {
-    public List<OmpConversationTurn>? Turns { get; init; }
+    public List<ConversationTurn>? Turns { get; init; }
 
     public string? Query { get; init; }
 
@@ -33,7 +33,7 @@ public sealed record OmpRetainRequest
 }
 
 /// <summary>A single conversation turn ingested via <c>POST /retain</c>.</summary>
-public sealed record OmpConversationTurn
+public sealed record ConversationTurn
 {
     public string Role { get; init; } = "";
 
@@ -45,7 +45,7 @@ public sealed record OmpConversationTurn
 }
 
 /// <summary><c>/retain</c> acknowledgement with System-1 verdict detail.</summary>
-public sealed record OmpRetainResponse
+public sealed record RetainResponse
 {
     public bool Retained { get; init; }
 

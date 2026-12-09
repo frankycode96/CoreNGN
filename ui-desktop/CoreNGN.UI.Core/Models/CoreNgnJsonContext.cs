@@ -5,24 +5,24 @@ namespace CoreNGN.UI.Core.Models;
 /// <summary>
 /// Source-generated JSON serializer context for every daemon DTO.
 /// Snake-case property naming + ISO-8601 date handling + flexible number parsing, matching the FastAPI/Pydantic contract.
-/// Usage: <c>JsonSerializer.Serialize(obj, CoreNgnJsonContext.Default.OmpRecallResponse)</c>.
+/// Usage: <c>JsonSerializer.Serialize(obj, CoreNgnJsonContext.Default.RecallResponse)</c>.
 /// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     NumberHandling = JsonNumberHandling.AllowReadingFromString)]
 [JsonSerializable(typeof(HealthResponse))]
-[JsonSerializable(typeof(OmpModelsResponse))]
-[JsonSerializable(typeof(OmpModelInfo))]
-[JsonSerializable(typeof(List<OmpModelInfo>))]
-[JsonSerializable(typeof(OmpRecallRequest))]
-[JsonSerializable(typeof(OmpRecallResponse))]
-[JsonSerializable(typeof(OmpRecalledItem))]
-[JsonSerializable(typeof(List<OmpRecalledItem>))]
-[JsonSerializable(typeof(Dictionary<string, List<OmpRecalledItem>>))]
-[JsonSerializable(typeof(OmpRetainRequest))]
-[JsonSerializable(typeof(OmpConversationTurn))]
-[JsonSerializable(typeof(List<OmpConversationTurn>))]
-[JsonSerializable(typeof(OmpRetainResponse))]
+[JsonSerializable(typeof(ModelsResponse))]
+[JsonSerializable(typeof(ModelInfo))]
+[JsonSerializable(typeof(List<ModelInfo>))]
+[JsonSerializable(typeof(RecallRequest))]
+[JsonSerializable(typeof(RecallResponse))]
+[JsonSerializable(typeof(RecalledItem))]
+[JsonSerializable(typeof(List<RecalledItem>))]
+[JsonSerializable(typeof(Dictionary<string, List<RecalledItem>>))]
+[JsonSerializable(typeof(RetainRequest))]
+[JsonSerializable(typeof(ConversationTurn))]
+[JsonSerializable(typeof(List<ConversationTurn>))]
+[JsonSerializable(typeof(RetainResponse))]
 [JsonSerializable(typeof(TracerEvent))]
 [JsonSerializable(typeof(List<TracerEvent>))]
 [JsonSerializable(typeof(SubWorkerRoundPayloadDto))]

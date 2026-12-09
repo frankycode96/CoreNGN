@@ -20,7 +20,7 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public List<MemoryEpisodeDto> Episodes { get; } = [];
 
     /// <summary>Canned response returned by <see cref="RecallAsync"/>.</summary>
-    public OmpRecallResponse RecallResponse { get; set; } = new();
+    public RecallResponse RecallResponse { get; set; } = new();
 
     /// <summary>Canned response returned by <see cref="GetBranchesAsync"/>.</summary>
     public BranchesResponse BranchesResponse { get; set; } = new();
@@ -39,7 +39,7 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     /// <summary>Every prune request in call order (dry-run first, then real).</summary>
     public List<PruneRequest> PruneRequests { get; } = [];
 
-    public OmpRecallRequest? LastRecallRequest { get; private set; }
+    public RecallRequest? LastRecallRequest { get; private set; }
     public InterceptRequest? LastInterceptRequest { get; private set; }
     public ResumeRequest? LastResumeRequest { get; private set; }
     public BranchMergeRequest? LastMergeRequest { get; private set; }
@@ -51,21 +51,21 @@ public sealed class FakeCoreNgnApiClient : ICoreNgnApiClient
     public Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(HealthResponse);
 
-    public Task<OmpModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new OmpModelsResponse());
+    public Task<ModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ModelsResponse());
 
     // ------------------------------------------------------------------
     // Recall / retain
     // ------------------------------------------------------------------
 
-    public Task<OmpRecallResponse> RecallAsync(OmpRecallRequest request, CancellationToken cancellationToken = default)
+    public Task<RecallResponse> RecallAsync(RecallRequest request, CancellationToken cancellationToken = default)
     {
         LastRecallRequest = request;
         return Task.FromResult(RecallResponse);
     }
 
-    public Task<OmpRetainResponse> RetainAsync(OmpRetainRequest request, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new OmpRetainResponse());
+    public Task<RetainResponse> RetainAsync(RetainRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RetainResponse());
 
     // ------------------------------------------------------------------
     // Memory curation

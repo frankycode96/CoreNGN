@@ -6,11 +6,11 @@ namespace CoreNGN.UI.Core.Tests;
 /// <summary>Covers recall execution, the &lt;300 token budget math, branch scoping, and ObservableCollection / PropertyChanged notifications.</summary>
 public class RecallViewModelTests
 {
-    private static FakeCoreNgnApiClient CreateClient(out OmpRecallResponse response)
+    private static FakeCoreNgnApiClient CreateClient(out RecallResponse response)
     {
         var client = new FakeCoreNgnApiClient();
 
-        response = new OmpRecallResponse
+        response = new RecallResponse
         {
             ContextPayload = "synthesized context",
             EstimatedTokens = 150,
@@ -18,8 +18,8 @@ public class RecallViewModelTests
             LatencyMs = 42.7,
             Items =
             [
-                new OmpRecalledItem { Id = 1, Tier = "declarative", KeyOrTask = "theme", Score = 0.9 },
-                new OmpRecalledItem { Id = 2, Tier = "episodic", KeyOrTask = "refactor sync layer", Score = 0.7 },
+                new RecalledItem { Id = 1, Tier = "declarative", KeyOrTask = "theme", Score = 0.9 },
+                new RecalledItem { Id = 2, Tier = "episodic", KeyOrTask = "refactor sync layer", Score = 0.7 },
             ],
         };
 

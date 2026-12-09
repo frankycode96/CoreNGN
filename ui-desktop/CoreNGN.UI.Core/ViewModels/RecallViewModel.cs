@@ -14,7 +14,7 @@ public sealed record BranchOption(string Name, bool IsTrunk)
 
 /// <summary>
 /// Recall tab: hybrid memory retrieval with branch scoping and the strict &lt;300 token ceiling.
-/// Builds an <see cref="OmpRecallRequest"/> from user input, executes it against the daemon,
+/// Builds a <see cref="RecallRequest"/> from user input, executes it against the daemon,
 /// and exposes the synthesized context payload plus a live token-budget indicator.
 /// </summary>
 public partial class RecallViewModel : ObservableObject
@@ -41,7 +41,7 @@ public partial class RecallViewModel : ObservableObject
     // ------------------------------------------------------------------
 
     /// <summary>Observable list of recalled items for the results grid.</summary>
-    public ObservableCollection<OmpRecalledItem> Items { get; } = new();
+    public ObservableCollection<RecalledItem> Items { get; } = new();
 
     /// <summary>Synthesized context payload ready for prompt injection.</summary>
     [ObservableProperty]
@@ -149,7 +149,7 @@ public partial class RecallViewModel : ObservableObject
         ErrorMessage = null;
         try
         {
-            var request = new OmpRecallRequest
+            var request = new RecallRequest
             {
                 Query = Query.Trim(),
                 GitBranch = SelectedBranch?.Name,
@@ -179,7 +179,7 @@ public partial class RecallViewModel : ObservableObject
     }
 
     /// <summary>Builds the request that would be sent (used by tests and the UI preview).</summary>
-    internal OmpRecallRequest BuildRequest() => new()
+    internal RecallRequest BuildRequest() => new()
     {
         Query = Query.Trim(),
         GitBranch = SelectedBranch?.Name,

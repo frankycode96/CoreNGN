@@ -1,9 +1,9 @@
 namespace CoreNGN.UI.Core.Models;
 
-/// <summary><c>GET /models</c> — OMP Mental Model registry + active runtime configuration.</summary>
-public sealed record OmpModelsResponse
+/// <summary><c>GET /models</c> — Mental-model registry + active runtime configuration.</summary>
+public sealed record ModelsResponse
 {
-    public List<OmpModelInfo> MentalModels { get; init; } = [];
+    public List<ModelInfo> MentalModels { get; init; } = [];
 
     /// <summary>System-1 runtime configuration (arbitrary JSON object).</summary>
     public System.Text.Json.Nodes.JsonNode? System1Runtime { get; init; }
@@ -12,8 +12,8 @@ public sealed record OmpModelsResponse
     public System.Text.Json.Nodes.JsonNode? System2Runtime { get; init; }
 }
 
-/// <summary>Descriptor for one OMP Mental Model or System-1/System-2 runtime component.</summary>
-public sealed record OmpModelInfo
+/// <summary>Descriptor for one mental model or System-1/System-2 runtime component.</summary>
+public sealed record ModelInfo
 {
     public string Name { get; init; } = "";
 

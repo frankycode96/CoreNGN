@@ -17,17 +17,17 @@ public interface ICoreNgnApiClient : IAsyncDisposable
 
     Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default);
 
-    Task<OmpModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default);
+    Task<ModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
     // Hindsight recall / retain
     // ------------------------------------------------------------------
 
     /// <summary><c>POST /recall</c> — hybrid retrieval with the strict &lt;300 token ceiling.</summary>
-    Task<OmpRecallResponse> RecallAsync(OmpRecallRequest request, CancellationToken cancellationToken = default);
+    Task<RecallResponse> RecallAsync(RecallRequest request, CancellationToken cancellationToken = default);
 
     /// <summary><c>POST /retain</c> — System-1 gated ingestion. Throws <see cref="HttpException"/> on 409 pinned-memory conflict.</summary>
-    Task<OmpRetainResponse> RetainAsync(OmpRetainRequest request, CancellationToken cancellationToken = default);
+    Task<RetainResponse> RetainAsync(RetainRequest request, CancellationToken cancellationToken = default);
 
     // ------------------------------------------------------------------
     // Memory curation

@@ -1,7 +1,7 @@
 namespace CoreNGN.UI.Core.Models;
 
 /// <summary><c>GET|POST /recall</c> — hybrid memory retrieval with a strict &lt;300 token ceiling.</summary>
-public sealed record OmpRecallRequest
+public sealed record RecallRequest
 {
     /// <summary>The recall query (maps to <c>?q=</c>).</summary>
     public string Query { get; init; } = "";
@@ -20,7 +20,7 @@ public sealed record OmpRecallRequest
 }
 
 /// <summary><c>/recall</c> response with synthesized context payload and per-model items.</summary>
-public sealed record OmpRecallResponse
+public sealed record RecallResponse
 {
     public string Query { get; init; } = "";
 
@@ -40,10 +40,10 @@ public sealed record OmpRecallResponse
     public int MaxTokenCeiling { get; init; } = 299;
 
     /// <summary>Items grouped by mental model ("user-preferences", "project-conventions", ...).</summary>
-    public Dictionary<string, List<OmpRecalledItem>> MentalModels { get; init; } = new();
+    public Dictionary<string, List<RecalledItem>> MentalModels { get; init; } = new();
 
     /// <summary>Flat list of all recalled items.</summary>
-    public List<OmpRecalledItem> Items { get; init; } = [];
+    public List<RecalledItem> Items { get; init; } = [];
 
     /// <summary>Optional Code Graph symbols linked to recalled memories.</summary>
     public List<GraphNodeDto> CodeContext { get; init; } = [];
@@ -53,8 +53,8 @@ public sealed record OmpRecallResponse
     public double LatencyMs { get; init; }
 }
 
-/// <summary>A single recalled memory record mapped onto the OMP Mental Model taxonomy.</summary>
-public sealed record OmpRecalledItem
+/// <summary>A single recalled memory record mapped onto the mental-model taxonomy.</summary>
+public sealed record RecalledItem
 {
     public int Id { get; init; }
 

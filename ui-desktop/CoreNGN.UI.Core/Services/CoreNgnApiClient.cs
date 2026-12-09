@@ -159,27 +159,27 @@ public sealed class CoreNgnApiClient : ICoreNgnApiClient, IDisposable, IAsyncDis
     public Task<HealthResponse> GetHealthAsync(CancellationToken cancellationToken = default) =>
         GetAsync(CoreNgnJsonContext.Default.HealthResponse, "/health", cancellationToken);
 
-    public Task<OmpModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default) =>
-        GetAsync(CoreNgnJsonContext.Default.OmpModelsResponse, "/models", cancellationToken);
+    public Task<ModelsResponse> GetModelsAsync(CancellationToken cancellationToken = default) =>
+        GetAsync(CoreNgnJsonContext.Default.ModelsResponse, "/models", cancellationToken);
 
     // ------------------------------------------------------------------
     // Recall / retain
     // ------------------------------------------------------------------
 
-    public async Task<OmpRecallResponse> RecallAsync(OmpRecallRequest request, CancellationToken cancellationToken = default)
+    public async Task<RecallResponse> RecallAsync(RecallRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using var content = JsonContent.Create(request, CoreNgnJsonContext.Default.OmpRecallRequest);
+        using var content = JsonContent.Create(request, CoreNgnJsonContext.Default.RecallRequest);
         using var response = await _http.PostAsync(new Uri(BaseUri, "/recall"), content, cancellationToken).ConfigureAwait(false);
-        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.OmpRecallResponse, response, cancellationToken).ConfigureAwait(false))!;
+        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.RecallResponse, response, cancellationToken).ConfigureAwait(false))!;
     }
 
-    public async Task<OmpRetainResponse> RetainAsync(OmpRetainRequest request, CancellationToken cancellationToken = default)
+    public async Task<RetainResponse> RetainAsync(RetainRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using var content = JsonContent.Create(request, CoreNgnJsonContext.Default.OmpRetainRequest);
+        using var content = JsonContent.Create(request, CoreNgnJsonContext.Default.RetainRequest);
         using var response = await _http.PostAsync(new Uri(BaseUri, "/retain"), content, cancellationToken).ConfigureAwait(false);
-        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.OmpRetainResponse, response, cancellationToken).ConfigureAwait(false))!;
+        return (await ReadBodyAsAsync(CoreNgnJsonContext.Default.RetainResponse, response, cancellationToken).ConfigureAwait(false))!;
     }
 
     // ------------------------------------------------------------------
