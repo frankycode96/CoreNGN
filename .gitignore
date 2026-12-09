@@ -44,3 +44,8 @@ _ReSharper*/
 
 # Environment
 .env
+
+# Agent session artifacts
+.agent-guard/
+.pi/
+.pi-worktrees/
