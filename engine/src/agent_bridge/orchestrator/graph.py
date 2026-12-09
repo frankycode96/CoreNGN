@@ -4,7 +4,8 @@ Wires the 4-node deterministic orchestration topology:
 1. `Context_Loader`: Pure Python extraction of Repo Truth (via RLM `peek`/`search`), Declarative Facts,
    and Episodic Memories (< 800 tokens).
 2. `SubWorker_Node`: Sandboxed async sub-cluster (`<= 3` rounds, `<= 120s` timeout, immediate scratchpad destruction).
-3. `System1_Gatekeeper`: Jev/Local System-1 verification (`Score` + `Noul` + 5-Layer AST Sandbox) gating retry vs consolidation.
+3. `System1_Gatekeeper`: Jev/Local System-1 verification (`Score` + `Noul` + 5-Layer AST Sandbox)
+   gating retry vs consolidation.
 4. `Episodic_Consolidator`: Compaction, persistence of validated `(Task, Final_Artifact)` pairs into SQLite,
    automatic semantic deduplication (`cosine >= 0.92`), and `reasoning_journal` recording.
 """

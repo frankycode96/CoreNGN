@@ -13,13 +13,13 @@ from __future__ import annotations
 import difflib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from textual.app import App, ComposeResult
-from textual.binding import Binding
+from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.widgets import (
     Button,
@@ -119,7 +119,8 @@ def render_rich_dashboard_snapshot(engine: LocalMemoryEngine, query: str = "") -
         f"[bold cyan]DB:[/bold cyan] {stats['db_path']} ({stats['journal_mode']}) | "
         f"[bold green]Repo:[/bold green] {stats['repo_identifier']} | "
         f"[bold yellow]Branch:[/bold yellow] {stats['active_git_branch']} | "
-        f"[bold magenta]Facts:[/bold magenta] {stats['declarative_facts_count']} (Pinned: {stats['pinned_facts_count']}) | "
+        f"[bold magenta]Facts:[/bold magenta] {stats['declarative_facts_count']} "
+        f"(Pinned: {stats['pinned_facts_count']}) | "
         f"[bold blue]Episodes:[/bold blue] {stats['episodic_artifacts_count']}"
     )
     console.print(Panel(header_text, title="Hybrid Agent Bridge — Zero-Bloat Terminal Inspector", border_style="cyan"))
@@ -239,7 +240,7 @@ class AgentBridgeTUI(App[None]):
     }
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "Quit"),
         Binding("r", "refresh_all", "Refresh"),
         Binding("p", "toggle_pin", "Pin/Unpin Selected Fact"),
@@ -282,7 +283,8 @@ class AgentBridgeTUI(App[None]):
                     )
                     yield Button("Execute 4-Node FSM Trace (t)", id="btn-run-trace", variant="primary")
                 yield Label(
-                    "Macro-FSM Pipeline: Context_Loader -> SubWorker_Node -> System1_Gatekeeper -> Episodic_Consolidator",
+                    "Macro-FSM Pipeline: Context_Loader -> SubWorker_Node "
+                    "-> System1_Gatekeeper -> Episodic_Consolidator",
                     classes="panel-title",
                 )
                 yield DataTable(id="trace-nodes-table", cursor_type="row")

@@ -71,8 +71,8 @@ class GitContextInfo(BaseModel):
 def _run_git(cwd: Path, args: list[str], timeout: float = 2.0) -> str | None:
     """Execute a read-only git command and return stripped stdout, or None on failure."""
     try:
-        proc = subprocess.run(
-            ["git", *args],
+        proc = subprocess.run(  # noqa: S603 - private callers supply fixed read-only Git arguments
+            ["git", *args],  # noqa: S607 - resolve the host Git executable through PATH
             cwd=str(cwd),
             capture_output=True,
             text=True,

@@ -133,7 +133,7 @@ class ReasoningJournalStore:
                 WHERE repo_identifier = ? AND git_branch IN ({placeholders})
                 ORDER BY id DESC
                 LIMIT ?;
-                """,
+                """,  # noqa: S608 - only bound branch placeholders are generated
                 [target_repo, *branches, int(limit)],
             ).fetchall()
 

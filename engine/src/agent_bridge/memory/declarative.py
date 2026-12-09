@@ -76,7 +76,8 @@ class DeclarativeMemoryStore:
 
     @staticmethod
     def _row_to_fact(row: Any) -> DeclarativeFact:
-        raw_type = str(row["memory_type"] if "memory_type" in row.keys() else "FACT").upper()
+        keys = row.keys()  # SQLite Row membership tests values, not columns.
+        raw_type = str(row["memory_type"] if "memory_type" in keys else "FACT").upper()
         mem_type: MemoryTaxonomyType = raw_type if raw_type in VALID_MEMORY_TYPES else "FACT"  # type: ignore[assignment]
         return DeclarativeFact(
             id=int(row["id"]),
@@ -87,8 +88,8 @@ class DeclarativeMemoryStore:
             value=json.loads(row["value_json"]),
             memory_type=mem_type,
             pinned=bool(int(row["pinned"])),
-            access_count=int(row["access_count"] if "access_count" in row.keys() else 0),
-            expires_at=str(row["expires_at"]) if ("expires_at" in row.keys() and row["expires_at"]) else None,
+            access_count=int(row["access_count"] if "access_count" in keys else 0),
+            expires_at=str(row["expires_at"]) if ("expires_at" in keys and row["expires_at"]) else None,
             updated_at=str(row["updated_at"]),
         )
 
@@ -335,7 +336,7 @@ class DeclarativeMemoryStore:
                 FROM declarative_facts
                 WHERE repo_identifier = ? AND git_branch IN ({placeholders}) {cat_clause}
                 ORDER BY updated_at DESC, id DESC;
-                """,
+                """,  # noqa: S608 - only placeholders and a fixed category clause
                 params,
             ).fetchall()
 
@@ -355,7 +356,7 @@ class DeclarativeMemoryStore:
         return deduped[: int(limit)]
 
     def search_facts_for_query(self, query: str, limit: int = 12) -> list[DeclarativeFact]:
-        """Retrieve relevant branch-scoped declarative facts ranked by taxonomy weight, pin status, and token overlap."""
+        """Rank branch-scoped declarative facts by taxonomy weight, pin status, and token overlap."""
         all_facts = self.list_facts(limit=200)
         if not query.strip():
             return all_facts[:limit]

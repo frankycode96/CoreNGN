@@ -14,8 +14,8 @@ __all__ = [
     "BLOCKED_ATTR_CALLS",
     "BLOCKED_BUILTIN_CALLS",
     "BLOCKED_IMPORTS",
-    "CodeSandboxValidator",
     "MAX_OUTPUT_BYTES",
+    "CodeSandboxValidator",
     "SafeEnv",
     "SandboxValidationResult",
 ]

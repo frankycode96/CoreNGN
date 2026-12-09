@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 _EXCLUDED_WALK_DIRS: frozenset[str] = frozenset(
     {

@@ -15,7 +15,7 @@ import asyncio
 import concurrent.futures
 import logging
 import re
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 import httpx
 from pydantic import BaseModel, Field

@@ -10,22 +10,22 @@ from corengn.server.app import (  # noqa: F401
     _drive_pipeline,
     create_app,
 )
-from corengn.server.hindsight_adapter import (  # noqa: F401
-    CoreNGNServerContext,
+from corengn.server.hindsight_adapter import (
     DEFAULT_MENTAL_MODEL,
     MENTAL_MODEL_TO_CATEGORY,
     RECALL_TOKEN_CEILING,
+    CoreNGNServerContext,
     detect_python_code,
     strip_transient_reasoning,
 )
 
 __all__ = [
     "ALLOWED_HOSTS",
-    "CoreNGNServerContext",
     "DEFAULT_MENTAL_MODEL",
     "LOOPBACK_CORS_ORIGINS",
     "MENTAL_MODEL_TO_CATEGORY",
     "RECALL_TOKEN_CEILING",
+    "CoreNGNServerContext",
     "create_app",
     "detect_python_code",
     "strip_transient_reasoning",

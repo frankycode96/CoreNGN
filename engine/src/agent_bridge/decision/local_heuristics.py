@@ -11,8 +11,9 @@ import ast
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -164,7 +165,7 @@ class LocalHeuristicDecisionEngine(DecisionEngine):
         st = self._normalize_state(state)
         text = str(st.get("artifact") or st.get("text") or st.get("value") or json.dumps(st, default=str))
         task = str(st.get("task") or "")
-        logits: dict[str, float] = {opt: 0.0 for opt in unique_opts}
+        logits: dict[str, float] = dict.fromkeys(unique_opts, 0.0)
 
         lowered_text = text.lower().strip()
         syntax_ok, _ = self.inspect_python_syntax(text)
@@ -172,7 +173,9 @@ class LocalHeuristicDecisionEngine(DecisionEngine):
         has_placeholders = bool(_PLACEHOLDER_RE.search(text))
         has_error = any(
             err in lowered_text
-            for err in ("traceback (most recent call last)", "syntaxerror:", "exception:", "__subworker_timeout_error__")
+            for err in (
+                "traceback (most recent call last)", "syntaxerror:", "exception:", "__subworker_timeout_error__",
+            )
         )
 
         for opt in unique_opts:
@@ -190,7 +193,10 @@ class LocalHeuristicDecisionEngine(DecisionEngine):
                 else:
                     logits[opt] -= 0.4
             elif opt_l in {"episodic", "artifact", "consolidate", "accept"}:
-                if syntax_ok and sandbox_res.safe and not has_placeholders and not has_error and len(text.strip()) >= 20:
+                if (
+                    syntax_ok and sandbox_res.safe and not has_placeholders
+                    and not has_error and len(text.strip()) >= 20
+                ):
                     logits[opt] += 2.8
                 else:
                     logits[opt] -= 1.2

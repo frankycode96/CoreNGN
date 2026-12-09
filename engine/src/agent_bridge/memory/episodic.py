@@ -14,8 +14,9 @@ import json
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -29,7 +30,10 @@ from agent_bridge.memory.engine import (
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9_]{2,}")
 DEFAULT_RRF_K = 60
 _MANUAL_TOKEN_RE = re.compile(r"[^\W_]{2,}")
-_RECALL_STOP_WORDS = frozenset("a an and are as at be by for from in is it of on or that the to was what with".split())
+_RECALL_STOP_WORDS = frozenset([
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or",
+    "that", "the", "to", "was", "what", "with",
+])
 
 
 def manual_recall_tokens(text: str) -> list[str]:
@@ -165,7 +169,8 @@ class EpisodicMemoryStore:
         for marker in cls._FORBIDDEN_ERROR_MARKERS:
             if marker in lowered:
                 raise ValueError(
-                    f"Refusing to persist unvalidated error/traceback payload into episodic memory (matched '{marker}')."
+                    "Refusing to persist unvalidated error/traceback payload into episodic memory "
+                    f"(matched '{marker}')."
                 )
 
     @staticmethod
@@ -343,7 +348,7 @@ class EpisodicMemoryStore:
                           AND e.git_branch IN ({placeholders})
                         ORDER BY bm25(episodic_artifacts_fts)
                         LIMIT ?;
-                        """,
+                        """,  # noqa: S608 - only bound branch placeholders are generated
                         [query_blob, fts_query, target_repo, *visible_branches, lexical_limit],
                     ).fetchall()
 
@@ -398,7 +403,7 @@ class EpisodicMemoryStore:
                             JOIN episodic_artifacts e ON e.id = v.artifact_id
                             WHERE e.repo_identifier = ? AND e.git_branch IN ({placeholders})
                             ORDER BY v.distance ASC, e.id DESC;
-                            """,
+                            """,  # noqa: S608 - only bound branch placeholders are generated
                             [query_blob, query_blob, candidate_limit * 2, target_repo, *visible_branches],
                         ).fetchall()
                 except sqlite3.Error:
@@ -442,7 +447,7 @@ class EpisodicMemoryStore:
                         WHERE repo_identifier = ? AND git_branch IN ({placeholders})
                         ORDER BY vec_sim DESC, id DESC
                         LIMIT ?;
-                        """,
+                        """,  # noqa: S608 - only bound branch placeholders are generated
                         [query_blob, target_repo, *visible_branches, candidate_limit],
                     ).fetchall()
 
@@ -571,7 +576,7 @@ class EpisodicMemoryStore:
                     WHERE repo_identifier = ? AND git_branch IN ({placeholders})
                     ORDER BY id DESC
                     LIMIT ?;
-                    """,
+                    """,  # noqa: S608 - only bound branch placeholders are generated
                     [target_repo, *branches, int(limit)],
                 ).fetchall()
 

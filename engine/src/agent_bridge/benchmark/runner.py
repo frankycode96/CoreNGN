@@ -83,7 +83,7 @@ def _get_process_rss_mb() -> float:
 def _percentile(sorted_vals: list[float], pct: float) -> float:
     if not sorted_vals:
         return 0.0
-    idx = min(len(sorted_vals) - 1, max(0, int(round((pct / 100.0) * (len(sorted_vals) - 1)))))
+    idx = min(len(sorted_vals) - 1, max(0, round((pct / 100.0) * (len(sorted_vals) - 1))))
     return round(sorted_vals[idx], 4)
 
 
@@ -131,7 +131,9 @@ class BenchmarkRunner:
             max_ms=round(durations_ms[-1], 4),
         )
 
-    def profile_footprint_and_throughput(self, synthetic_iterations: int = 100) -> tuple[FootprintTelemetry, ThroughputMetrics]:
+    def profile_footprint_and_throughput(
+        self, synthetic_iterations: int = 100,
+    ) -> tuple[FootprintTelemetry, ThroughputMetrics]:
         """Run `synthetic_iterations` consecutive memory writes + hybrid searches and profile TTFT/throughput."""
         n_runs = max(1, int(synthetic_iterations))
 

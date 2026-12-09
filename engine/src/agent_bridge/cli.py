@@ -15,8 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.memory.curation import MemoryCurator
@@ -261,9 +262,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "init":
         info = engine.initialize()
         if args.seed_defaults:
-            decl.upsert_fact("architecture", "persistence_engine", "SQLite WAL + FTS5 + CPU float32 vectors", respect_pin=False)
+            decl.upsert_fact(
+                "architecture", "persistence_engine", "SQLite WAL + FTS5 + CPU float32 vectors", respect_pin=False,
+            )
             decl.upsert_fact("architecture", "context_budget_tokens", 800, respect_pin=False)
-            decl.upsert_fact("architecture", "truth_hierarchy", "Repo Truth > Declarative > Episodic", respect_pin=False)
+            decl.upsert_fact(
+                "architecture", "truth_hierarchy", "Repo Truth > Declarative > Episodic", respect_pin=False,
+            )
         print(json.dumps({"status": "initialized", **info}, indent=2))
         return 0
 
@@ -447,7 +452,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         bench_runner = BenchmarkRunner(config=config)
         bench_report = bench_runner.run_suite(synthetic_iterations=args.iterations)
         if args.format in {"markdown", "both"}:
-            print(bench_Runner_to_markdown := bench_runner.format_markdown(bench_report))
+            print(bench_runner.format_markdown(bench_report))
         if args.format in {"json", "both"}:
             print(json.dumps(bench_report.model_dump(), indent=2))
         return 0

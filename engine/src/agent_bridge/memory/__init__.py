@@ -41,12 +41,13 @@ from agent_bridge.memory.injector import (
 from agent_bridge.memory.journal import JournalEntry, ReasoningJournalStore
 
 __all__ = [
+    "DEFAULT_BELIEF_TTL_DAYS",
+    "DEFAULT_RRF_K",
+    "VALID_MEMORY_TYPES",
     "CPUEmbedder",
     "ConsolidatedPair",
     "ConsolidationResult",
     "ContextInjector",
-    "DEFAULT_BELIEF_TTL_DAYS",
-    "DEFAULT_RRF_K",
     "DeclarativeFact",
     "DeclarativeMemoryStore",
     "EpisodicArtifact",
@@ -63,7 +64,6 @@ __all__ = [
     "PinnedMemoryError",
     "PruneResult",
     "ReasoningJournalStore",
-    "VALID_MEMORY_TYPES",
     "compute_normalized_rrf",
     "compute_recency_decay",
     "deserialize_f32_vector",

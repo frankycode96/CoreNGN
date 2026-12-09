@@ -109,7 +109,7 @@ class RuntimeDetector:
                             if details_block:
                                 extra_details["parameter_size"] = details_block.get("parameter_size")
                                 extra_details["quantization_level"] = details_block.get("quantization_level")
-                    except Exception:
+                    except Exception:  # noqa: S110 - the optional details probe must not block discovery
                         pass
 
                 return ProviderProbeResult(

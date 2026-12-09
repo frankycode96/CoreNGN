@@ -12,7 +12,8 @@ stopping criteria flow through this System-1 contract—never through the genera
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Literal, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -183,7 +184,8 @@ class DecisionEngine(ABC):
         )
         noul_res = self.noul(
             state=eval_state,
-            proposition="The artifact complies with all structural and syntactic requirements and is ready for consolidation.",
+            proposition="The artifact complies with all structural and syntactic requirements "
+            "and is ready for consolidation.",
         )
 
         combined_quality = round(0.6 * score_res.score + 0.4 * noul_res.probability, 4)

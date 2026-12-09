@@ -31,15 +31,15 @@ from agent_bridge.decision import (
     create_decision_engine,
 )
 from agent_bridge.memory import (
-    CPUEmbedder,
     ConsolidationResult,
     ContextInjector,
+    CPUEmbedder,
     DeclarativeFact,
     DeclarativeMemoryStore,
     EpisodicArtifact,
     EpisodicMemoryStore,
-    ExplainRetrievalReport,
     ExplainedMemoryCandidate,
+    ExplainRetrievalReport,
     ForgetResult,
     GitContextInfo,
     InjectedContextBundle,

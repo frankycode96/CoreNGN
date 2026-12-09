@@ -177,7 +177,7 @@ def _apply_subprocess_rlimits(cpu_seconds: int, max_memory_bytes: int) -> None:
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_lim, cpu_lim + 1))
         if max_memory_bytes > 0:
             resource.setrlimit(resource.RLIMIT_AS, (max_memory_bytes, max_memory_bytes))
-    except Exception:  # pragma: no cover - platform dependent
+    except Exception:  # noqa: S110 - best-effort platform limits  # pragma: no cover
         pass
 
 
@@ -333,7 +333,8 @@ class CodeSandboxValidator:
                     resolved_mod = alias_to_module.get(node.value.id, node.value.id)
                     if resolved_mod in self.blocked_imports:
                         violations.append(
-                            f"Layer 1 (Static AST): Forbidden module attribute '{resolved_mod}.{node.attr}' in block #{block_idx}."
+                            "Layer 1 (Static AST): Forbidden module attribute "
+                            f"'{resolved_mod}.{node.attr}' in block #{block_idx}."
                         )
 
             # Function / method calls
@@ -348,7 +349,8 @@ class CodeSandboxValidator:
                         mod_root, orig_attr = alias_to_target[fn_name]
                         if (mod_root, orig_attr) in BLOCKED_ATTR_CALLS or mod_root in self.blocked_imports:
                             violations.append(
-                                f"Layer 1 (Static AST): Forbidden imported call '{mod_root}.{orig_attr}()' in block #{block_idx}."
+                                "Layer 1 (Static AST): Forbidden imported call "
+                                f"'{mod_root}.{orig_attr}()' in block #{block_idx}."
                             )
                 elif isinstance(node.func, ast.Attribute):
                     attr_name = node.func.attr
@@ -362,7 +364,8 @@ class CodeSandboxValidator:
                         pair = (resolved_obj, attr_name)
                         if pair in BLOCKED_ATTR_CALLS or resolved_obj in self.blocked_imports:
                             violations.append(
-                                f"Layer 1 (Static AST): Forbidden call '{resolved_obj}.{attr_name}()' in block #{block_idx}."
+                                "Layer 1 (Static AST): Forbidden call "
+                                f"'{resolved_obj}.{attr_name}()' in block #{block_idx}."
                             )
 
     def validate_artifact(self, artifact_text: str) -> SandboxValidationResult:
@@ -404,7 +407,7 @@ class CodeSandboxValidator:
         timeout_seconds: float = 5.0,
         max_memory_bytes: int = DEFAULT_MAX_MEMORY_BYTES,
     ) -> dict[str, Any]:
-        """Execute a validated Python snippet in a restricted subprocess with SafeEnv, RLIMITs, and 100 KB output cap."""
+        """Execute a validated snippet with SafeEnv, subprocess RLIMITs, and a 100 KB output cap."""
         validation = self.validate_artifact(python_code)
         if not validation.safe:
             return {
@@ -416,7 +419,7 @@ class CodeSandboxValidator:
             }
 
         clamped_timeout = min(float(timeout_seconds), 30.0)
-        cpu_limit_sec = max(1, int(math.ceil(clamped_timeout)))
+        cpu_limit_sec = max(1, math.ceil(clamped_timeout))
         preexec = (
             (lambda: _apply_subprocess_rlimits(cpu_limit_sec, max_memory_bytes))
             if os.name == "posix"
@@ -424,7 +427,7 @@ class CodeSandboxValidator:
         )
 
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 - fixed interpreter; snippet passed validation above
                 [sys.executable, "-I", "-c", python_code],
                 env=SafeEnv.build_sanitized_env(),
                 capture_output=True,

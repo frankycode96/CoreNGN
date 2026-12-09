@@ -16,34 +16,32 @@ from __future__ import annotations
 import json
 import logging
 import os
-import platform
-import queue
-import re
 import sqlite3
 import struct
-import sys
-import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from corengn_kernel.storage import _SQL_IDENTIFIER_RE as _SQL_IDENTIFIER_RE
+from corengn_kernel.storage import (
+    PoolExhaustedError,
+    SQLiteWALPool,
+    assert_local_storage,
+    detect_sqlite_vec_platform_guidance,
+    validate_sql_identifier,
+)
+from corengn_kernel.storage import (
+    RemoteMountError as RemoteMountError,
+)
+from corengn_kernel.storage import (
+    sqlite_cosine_similarity as _sqlite_cosine_similarity,
+)
 
 from agent_bridge.config import BridgeConfig
 from agent_bridge.memory.git_context import GitContextInfo, resolve_git_context
-from corengn_kernel.storage import (
-    PoolExhaustedError,
-    RemoteMountError,
-    SQLiteWALPool,
-    _REMOTE_FSTYPES,
-    _SQL_IDENTIFIER_RE,
-    _mount_table,
-    assert_local_storage,
-    detect_sqlite_vec_platform_guidance,
-    sqlite_cosine_similarity as _sqlite_cosine_similarity,
-    validate_sql_identifier,
-)
 
 if TYPE_CHECKING:
     from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -103,7 +101,8 @@ CREATE TABLE IF NOT EXISTS declarative_facts (
     access_count INTEGER NOT NULL DEFAULT 0,
     expires_at TEXT,
     updated_at TEXT NOT NULL,
-    CONSTRAINT uq_declarative_repo_branch_cat_key UNIQUE (repo_identifier, git_branch, category, key)
+    CONSTRAINT uq_declarative_repo_branch_cat_key
+                            UNIQUE (repo_identifier, git_branch, category, key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_declarative_repo_branch_cat_key
@@ -329,7 +328,8 @@ class LocalMemoryEngine:
                         access_count INTEGER NOT NULL DEFAULT 0,
                         expires_at TEXT,
                         updated_at TEXT NOT NULL,
-                        CONSTRAINT uq_declarative_repo_branch_cat_key UNIQUE (repo_identifier, git_branch, category, key)
+                        CONSTRAINT uq_declarative_repo_branch_cat_key
+                            UNIQUE (repo_identifier, git_branch, category, key)
                     );
                     """
                 )
@@ -364,7 +364,8 @@ class LocalMemoryEngine:
             ep_cols = {validate_sql_identifier(str(r["name"])) for r in ep_info}
             if "repo_identifier" not in ep_cols:
                 conn.execute(
-                    "ALTER TABLE episodic_artifacts ADD COLUMN repo_identifier TEXT NOT NULL DEFAULT 'workspace:default';"
+                    "ALTER TABLE episodic_artifacts ADD COLUMN repo_identifier "
+                    "TEXT NOT NULL DEFAULT 'workspace:default';"
                 )
                 conn.execute(
                     "UPDATE episodic_artifacts SET repo_identifier = ?;",
@@ -527,7 +528,8 @@ class LocalMemoryEngine:
             journal_count = conn.execute("SELECT COUNT(*) FROM reasoning_journal;").fetchone()[0]
             audit_count = conn.execute("SELECT COUNT(*) FROM memory_audit_log;").fetchone()[0]
             branch_rows = conn.execute(
-                "SELECT DISTINCT git_branch FROM declarative_facts UNION SELECT DISTINCT git_branch FROM episodic_artifacts;"
+                "SELECT DISTINCT git_branch FROM declarative_facts "
+                "UNION SELECT DISTINCT git_branch FROM episodic_artifacts;"
             ).fetchall()
             journal_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
 
@@ -551,10 +553,10 @@ class LocalMemoryEngine:
 
 __all__ = [
     "CORE_DDL_V3",
+    "SCHEMA_VERSION",
     "ConnectionPool",
     "LocalMemoryEngine",
     "PoolExhaustedError",
-    "SCHEMA_VERSION",
     "_sqlite_cosine_similarity",
     "assert_local_storage",
     "deserialize_f32_vector",

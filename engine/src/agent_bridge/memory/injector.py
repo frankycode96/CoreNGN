@@ -78,7 +78,9 @@ class ContextInjector:
             s
             for s in _SYMBOL_RE.findall(task)
             if s.lower()
-            not in {"write", "create", "implement", "python", "function", "refactor", "check", "aligned", "with", "that"}
+            not in {
+                "write", "create", "implement", "python", "function", "refactor", "check", "aligned", "with", "that",
+            }
         ]
 
         repo_truth_lines: list[str] = []
@@ -112,7 +114,8 @@ class ContextInjector:
                         break
 
                 repo_truth_lines.append(
-                    f"- {rel_str}: EXISTS ({stat.st_size}B, {peek_res.total_lines}L) | head: {first_non_empty!r}{matched_symbol_note}"
+                    f"- {rel_str}: EXISTS ({stat.st_size}B, {peek_res.total_lines}L) "
+                    f"| head: {first_non_empty!r}{matched_symbol_note}"
                 )
             else:
                 repo_truth_lines.append(f"- {rel_str}: MISSING_ON_DISK (Repo Truth overrides memory)")

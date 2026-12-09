@@ -182,7 +182,8 @@ class MemoryCurator:
             if row is not None:
                 if int(row["pinned"]) == 1 and not force:
                     raise PinnedMemoryError(
-                        f"Cannot forget pinned declarative fact ({row['category']!r}, {row['key']!r}) without force=True."
+                        f"Cannot forget pinned declarative fact ({row['category']!r}, {row['key']!r}) "
+                        "without force=True."
                     )
                 conn.execute("DELETE FROM declarative_facts WHERE id = ?;", (int(row["id"]),))
                 matched_fact = (int(row["id"]), str(row["category"]), str(row["key"]))
@@ -225,7 +226,8 @@ class MemoryCurator:
                 )
             if int(row["pinned"]) == 1 and not force:
                 raise PinnedMemoryError(
-                    f"Cannot forget pinned declarative fact id={fact_id} ({row['category']!r}, {row['key']!r}) without force=True."
+                    f"Cannot forget pinned declarative fact id={fact_id} "
+                    f"({row['category']!r}, {row['key']!r}) without force=True."
                 )
             conn.execute("DELETE FROM declarative_facts WHERE id = ?;", (fact_id,))
         self.engine.record_audit_event(
@@ -330,12 +332,21 @@ class MemoryCurator:
             if not dry_run:
                 if pruned_decl_ids:
                     ph_d = ", ".join("?" for _ in pruned_decl_ids)
-                    conn.execute(f"DELETE FROM declarative_facts WHERE id IN ({ph_d});", pruned_decl_ids)
+                    conn.execute(
+                        f"DELETE FROM declarative_facts WHERE id IN ({ph_d});",  # noqa: S608 - only placeholders
+                        pruned_decl_ids,
+                    )
                 if pruned_ep_ids:
                     ph_e = ", ".join("?" for _ in pruned_ep_ids)
-                    conn.execute(f"DELETE FROM episodic_artifacts WHERE id IN ({ph_e});", pruned_ep_ids)
+                    conn.execute(
+                        f"DELETE FROM episodic_artifacts WHERE id IN ({ph_e});",  # noqa: S608 - only placeholders
+                        pruned_ep_ids,
+                    )
                     if self.engine.sqlite_vec_enabled:
-                        conn.execute(f"DELETE FROM vec_episodic WHERE artifact_id IN ({ph_e});", pruned_ep_ids)
+                        conn.execute(
+                            f"DELETE FROM vec_episodic WHERE artifact_id IN ({ph_e});",  # noqa: S608 - only placeholders
+                            pruned_ep_ids,
+                        )
 
         if not dry_run and (pruned_decl_ids or pruned_ep_ids):
             self.engine.record_audit_event(
@@ -497,7 +508,8 @@ class MemoryCurator:
                     estimated_token_cost=cost,
                     cumulative_tokens_if_included=running_tokens,
                     included_in_budget=True,
-                    justification="Priority 1 (Repo Truth Hierarchy): Live workspace disk state overrides stored memory.",
+                    justification="Priority 1 (Repo Truth Hierarchy): "
+                    "Live workspace disk state overrides stored memory.",
                 )
             )
 
