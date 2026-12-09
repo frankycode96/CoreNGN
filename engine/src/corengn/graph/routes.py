@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, NoReturn, Optional
+from typing import Any, NoReturn
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -24,7 +24,7 @@ class GraphIndexRequest(BaseModel):
 class GraphExportHtmlRequest(BaseModel):
     """Optional body for ``POST /graph/export-html``."""
 
-    repo: Optional[str] = None
+    repo: str | None = None
 
 
 def _raise_for_graph_error(exc: GraphValidationError) -> NoReturn:
@@ -55,10 +55,10 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
 
     @router.get("/search")
     async def graph_search(
-        repo: Optional[str] = None,
+        repo: str | None = None,
         q: str = "",
         limit: int = 20,
-        kind: Optional[str] = None,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         try:
             return await asyncio.to_thread(
@@ -72,11 +72,11 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
 
     @router.get("/neighbors")
     async def graph_neighbors(
-        repo: Optional[str] = None,
+        repo: str | None = None,
         node: str = "",
         depth: int = 1,
         direction: str = "both",
-        relations: Optional[str] = None,
+        relations: str | None = None,
         limit: int = 200,
     ) -> dict[str, Any]:
         rel_list = [r.strip() for r in relations.split(",") if r.strip()] if relations else None
@@ -100,7 +100,7 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
 
     @router.get("/path")
     async def graph_path(
-        repo: Optional[str] = None,
+        repo: str | None = None,
         from_node: str = Query("", alias="from"),
         to_node: str = Query("", alias="to"),
         max_depth: int = 6,
@@ -123,7 +123,7 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
 
     @router.get("/impact")
     async def graph_impact(
-        repo: Optional[str] = None,
+        repo: str | None = None,
         node: str = "",
         depth: int = 4,
         limit: int = 200,
@@ -144,7 +144,7 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
 
     @router.get("/context")
     async def graph_context(
-        repo: Optional[str] = None,
+        repo: str | None = None,
         q: str = "",
         budget: int = 6000,
     ) -> dict[str, Any]:
@@ -159,8 +159,8 @@ def build_graph_router(graph_service: CodeGraphService) -> APIRouter:
     @router.post("/export-html")
     @router.get("/export-html")
     async def graph_export_html(
-        repo: Optional[str] = None,
-        body: Optional[GraphExportHtmlRequest] = None,
+        repo: str | None = None,
+        body: GraphExportHtmlRequest | None = None,
     ) -> dict[str, Any]:
         target_repo = (body.repo if body and body.repo else repo)
         try:

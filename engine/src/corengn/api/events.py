@@ -15,7 +15,11 @@ Design invariants:
   events are retained so a freshly connected client can replay recent history before going live.
 * **Monotonic sequence** — every event carries an ever-increasing ``seq`` integer, giving
   subscribers a deterministic total order across threads and transports.
-* **Sync + async publishers** — :meth:`publish_sync <corengn.server.sse_bus.TracerEventBus.publish_sync>` is safe to call from synchronous LangGraph nodes or SQLite hooks (it never blocks on I/O), while the coroutine :meth:`publish <corengn.server.sse_bus.TracerEventBus.publish>` awaits delivery for callers that run inside the event loop. Both funnel through a single internal path so ordering and ring-buffer state stay consistent regardless of entry point.
+* **Sync + async publishers** — :meth:`publish_sync <corengn.server.sse_bus.TracerEventBus.publish_sync>`
+  is safe to call from synchronous LangGraph nodes or SQLite hooks (it never blocks on I/O), while the coroutine
+  :meth:`publish <corengn.server.sse_bus.TracerEventBus.publish>` awaits delivery for callers that run inside the
+  event loop. Both funnel through a single internal path so ordering and ring-buffer state stay consistent
+  regardless of entry point.
 
 The bus is deliberately dependency-free (no asyncio requirement at import time): async
 subscribers are plain coroutines, and each subscriber owns its own bounded queue so one

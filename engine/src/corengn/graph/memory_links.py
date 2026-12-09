@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any
 
 MEMORY_LINKS_DDL: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS kg_memory_links (
@@ -111,7 +111,7 @@ def link_memory_record(
                    OR LOWER(COALESCE(location, '')) LIKE ? ESCAPE '\\')
             {scope_filter}
             LIMIT 10;
-            """,
+            """,  # noqa: S608 - scope/record clauses are fixed SQL with bound values
             (rel_path.lower(), like_pat, like_pat, *scope_params),
         ).fetchall()
         for r in rows:
@@ -127,7 +127,7 @@ def link_memory_record(
             FROM kg_nodes
             WHERE LOWER(label) = ?{scope_filter}
             LIMIT 10;
-            """,
+            """,  # noqa: S608 - scope/record clauses are fixed SQL with bound values
             (sym.lower(), *scope_params),
         ).fetchall()
         for r in rows:
@@ -193,7 +193,7 @@ def resolve_linked_nodes(
             WHERE ({pair_clauses}){scope_clause}
             ORDER BY l.linked_at DESC, n.label ASC
             LIMIT ?;
-            """,
+            """,  # noqa: S608 - scope/record clauses are fixed SQL with bound values
             [*pair_params, cap],
         ).fetchall()
         for r in rows:
@@ -237,7 +237,7 @@ def resolve_linked_nodes(
                     JOIN kg_nodes n ON n.scope = h.scope AND n.node_id = h.node_id
                     ORDER BY h.rank ASC, n.label ASC
                     LIMIT ?;
-                    """,
+                    """,  # noqa: S608 - scope/record clauses are fixed SQL with bound values
                     fts_params,
                 ).fetchall()
             except sqlite3.OperationalError:

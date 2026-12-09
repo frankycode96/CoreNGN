@@ -45,7 +45,7 @@ from corengn.server.app import (  # noqa: F401
     _drive_pipeline,
     create_app,
 )
-from corengn.server.hindsight_adapter import (  # noqa: F401
+from corengn.server.hindsight_adapter import (
     DEFAULT_MENTAL_MODEL,
     MENTAL_MODEL_TO_CATEGORY,
     RECALL_TOKEN_CEILING,
@@ -56,17 +56,17 @@ from corengn.server.hindsight_adapter import (  # noqa: F401
 from corengn.server.sse_bus import (  # noqa: F401
     TracerEventBus,
     _enqueue_nowait,
-    client_disconnected as _client_disconnected,
-    sse_headers as _SSE_HEADERS,
 )
+from corengn.server.sse_bus import client_disconnected as _client_disconnected  # noqa: F401 - compatibility export
+from corengn.server.sse_bus import sse_headers as _SSE_HEADERS  # noqa: F401 - compatibility export
 
 __all__ = [
-    "create_app",
+    "DEFAULT_MENTAL_MODEL",
+    "MENTAL_MODEL_TO_CATEGORY",
+    "RECALL_TOKEN_CEILING",
     "CoreNGNServerContext",
     "TracerEventBus",
-    "RECALL_TOKEN_CEILING",
-    "MENTAL_MODEL_TO_CATEGORY",
-    "DEFAULT_MENTAL_MODEL",
-    "strip_transient_reasoning",
+    "create_app",
     "detect_python_code",
+    "strip_transient_reasoning",
 ]

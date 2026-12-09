@@ -4,4 +4,4 @@ Canonical implementation lives in the agent_bridge package; this module keeps
 the corengn import surface complete and backward compatible.
 """
 
-from agent_bridge.orchestrator.subworker import *  # noqa: F401,F403
+from agent_bridge.orchestrator.subworker import *  # noqa: F403

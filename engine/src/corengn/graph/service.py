@@ -11,9 +11,11 @@ import subprocess
 import threading
 import uuid
 from collections import deque
+from collections.abc import Sequence
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
-from typing import Any, Sequence
+from typing import Any
 
 from corengn_kernel.storage import SQLiteWALPool
 from ngn_graph import (
@@ -69,16 +71,16 @@ class GraphValidationError(Exception):
 def _detect_git_root_and_branch(path: Path) -> tuple[Path, str]:
     """Return ``(git_toplevel, branch)`` if ``path`` is inside a Git repo, else ``(path, '')``."""
     try:
-        top = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+        top = subprocess.run(  # noqa: S603 - fixed Git command; path is the value of -C
+            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],  # noqa: S607 - host Git via PATH
             capture_output=True,
             text=True,
             timeout=2.0,
             check=False,
         )
         root_dir = Path(top.stdout.strip()).resolve() if top.returncode == 0 and top.stdout.strip() else path
-        br = subprocess.run(
-            ["git", "-C", str(root_dir), "rev-parse", "--abbrev-ref", "HEAD"],
+        br = subprocess.run(  # noqa: S603 - fixed Git command; path is the value of -C
+            ["git", "-C", str(root_dir), "rev-parse", "--abbrev-ref", "HEAD"],  # noqa: S607 - host Git via PATH
             capture_output=True,
             text=True,
             timeout=2.0,
@@ -107,6 +109,7 @@ class CodeGraphService:
         self._jobs_lock = threading.Lock()
         self._index_lock = threading.Lock()
         self._async_locks: dict[int, asyncio.Lock] = {}
+        self._index_tasks: set[asyncio.Task[None]] = set()
         self._active_job_id: str | None = None
         self._jobs: dict[str, dict[str, Any]] = {}
         self._job_order: deque[str] = deque(maxlen=50)
@@ -138,7 +141,9 @@ class CodeGraphService:
         env_graph_db = os.environ.get(ENV_GRAPH_DB, "").strip()
         if env_graph_db:
             expanded = os.path.expanduser(env_graph_db)
-            base_dir = Path(expanded).resolve().parent if expanded != ":memory:" else Path(os.path.expanduser("~/.corengn"))
+            base_dir = (
+                Path(expanded).resolve().parent if expanded != ":memory:" else Path(os.path.expanduser("~/.corengn"))
+            )
         elif memory_db_path is not None:
             raw_mem = str(memory_db_path).strip()
             if raw_mem == ":memory:":
@@ -160,10 +165,8 @@ class CodeGraphService:
 
     def close(self) -> None:
         """Close the underlying SQLite WAL pool (idempotent)."""
-        try:
+        with suppress(Exception):
             self.pool.close()
-        except Exception:
-            pass
 
     @staticmethod
     def get_allowlist() -> list[Path]:
@@ -212,7 +215,7 @@ class CodeGraphService:
 
         git_root, branch = _detect_git_root_and_branch(resolved)
         effective_root = git_root if self._is_within_allowlist(git_root, allowlist) else resolved
-        scope = hashlib.sha1(str(effective_root).encode("utf-8")).hexdigest()[:12]
+        scope = hashlib.sha1(str(effective_root).encode("utf-8")).hexdigest()[:12]  # noqa: S324 - stable scope ID
         return effective_root, scope, branch
 
     def resolve_scope(self, repo: str | None) -> str:
@@ -314,7 +317,9 @@ class CodeGraphService:
                     indexed_at = datetime.now(timezone.utc).isoformat()
                     conn.execute(
                         """
-                        INSERT INTO kg_scopes(scope, root, branch, indexed_at, index_started_at, files_count, nodes_count, edges_count)
+                        INSERT INTO kg_scopes(
+                            scope, root, branch, indexed_at, index_started_at, files_count, nodes_count, edges_count
+                        )
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(scope) DO UPDATE SET
                             root = excluded.root,
@@ -414,7 +419,8 @@ class CodeGraphService:
 
         async def _worker() -> None:
             async with async_lock:
-                try:
+                # Errors are logged and recorded on the job by _run_index_sync.
+                with suppress(Exception):
                     await asyncio.to_thread(
                         self._run_index_sync,
                         job_id,
@@ -423,11 +429,10 @@ class CodeGraphService:
                         branch,
                         bool(force),
                     )
-                except Exception:
-                    # Logged & stored inside _run_index_sync
-                    pass
 
-        asyncio.create_task(_worker())
+        task = asyncio.create_task(_worker())
+        self._index_tasks.add(task)
+        task.add_done_callback(self._index_tasks.discard)
         return {
             "job_id": job_id,
             "scope": scope,
@@ -459,7 +464,10 @@ class CodeGraphService:
             for r in rows
         ]
         with self._jobs_lock:
-            active_job = dict(self._jobs[self._active_job_id]) if self._active_job_id and self._active_job_id in self._jobs else None
+            active_job = (
+                dict(self._jobs[self._active_job_id])
+                if self._active_job_id and self._active_job_id in self._jobs else None
+            )
             recent_jobs = [dict(self._jobs[jid]) for jid in reversed(self._job_order) if jid in self._jobs][:10]
 
         return {
