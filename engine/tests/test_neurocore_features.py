@@ -245,7 +245,7 @@ def test_reasoning_journal_recorded_during_fsm_run(tmp_path: Path) -> None:
         task="Implement a pure Python function that validates positive integers.",
         thread_id="thread-journal-test",
     )
-    assert state["status"] == "consolidated"
+    assert state.get("status") == "consolidated"
 
     journal = ReasoningJournalStore(engine)
     entries = journal.get_thread_journal(thread_id="thread-journal-test")

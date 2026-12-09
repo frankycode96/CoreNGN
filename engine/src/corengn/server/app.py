@@ -41,6 +41,7 @@ from corengn.api.schemas import (
     MemoryPinRequest,
     MemoryPruneRequest,
     MentalModelType,
+    ModelInfo,
     ModelsResponse,
     RecallResponse,
     MemoryRetainRequest,
@@ -73,6 +74,7 @@ from agent_bridge.memory.declarative import PinnedMemoryError
 from corengn.server.project_registry import ProjectRegistry
 from corengn.server.project_routes import build_project_router
 from agent_bridge.orchestrator.graph import HybridAgentBridgeRunner
+from agent_bridge.orchestrator.state import BridgeGraphState
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +188,7 @@ def _drive_pipeline(
 ) -> dict[str, Any]:
     """Drive the 4-node macro-FSM sequentially with live tracer emissions."""
     runner = HybridAgentBridgeRunner(config=ctx.config, engine=ctx.engine)
-    state: dict[str, Any] = {
+    state: BridgeGraphState = {
         "task": task,
         "thread_id": thread_id,
         "declarative_updates": declarative_updates or {},
@@ -242,7 +244,7 @@ def _drive_pipeline(
             payload={"task": task[:200]},
         )
         try:
-            updates = fn(state) or {}
+            updates = fn(state)
         except Exception:
             logger.exception("Macro-FSM node %s failed on thread %s", node_name, thread_id)
             ctx.record_fsm_transition(is_error=True)
@@ -255,13 +257,11 @@ def _drive_pipeline(
             )
             state["status"] = "aborted"
             break
-        for key, value in updates.items():
-            if key == "audit_trail":
-                existing = list(state.get("audit_trail") or [])
-                entries = value if isinstance(value, list) else [value]
-                state["audit_trail"] = [*existing, *entries]
-            else:
-                state[key] = value
+        existing_trail = list(state.get("audit_trail") or [])
+        state = {**state, **updates}
+        if "audit_trail" in updates:
+            entries = updates["audit_trail"]
+            state["audit_trail"] = [*existing_trail, *entries]
         ctx.record_fsm_transition()
         ctx.bus.publish_sync(
             event_type="node_transition",
@@ -413,9 +413,9 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         """Mental-model registry + active System-1/System-2 runtime configuration."""
         return ModelsResponse(
             mental_models=[
-                {
-                    "name": mm.value,
-                    "description": (
+                ModelInfo(
+                    name=mm.value,
+                    description=(
                         "Stylistic preferences of the user (PREFERENCE facts)."
                         if mm is MentalModelType.USER_PREFERENCES
                         else (
@@ -424,12 +424,12 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
                             else "Recorded architectural decisions and experiences."
                         )
                     ),
-                    "kind": "mental-model",
-                    "config": {
+                    kind="mental-model",
+                    config={
                         "category": MENTAL_MODEL_TO_CATEGORY[mm][0],
                         "memory_type": MENTAL_MODEL_TO_CATEGORY[mm][1],
                     },
-                }
+                )
                 for mm in MentalModelType
             ],
             system1_runtime={
@@ -880,11 +880,11 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             logger.exception("Error in /memory/prune")
             return {"ok": False, "status": "error", "error": "Prune operation failed."}
 
-    @app.get("/memory/explain")
-    @app.get("/explain")
+    @app.get("/memory/explain", response_model=dict[str, Any])
+    @app.get("/explain", response_model=dict[str, Any])
     async def memory_explain(
         query: Optional[str] = None, q: Optional[str] = None, top_k: int = 5
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | JSONResponse:
         """Explain why a record was recalled (curation provenance + RRF/BM25/Vector breakdown)."""
         effective_query = (query or q or "").strip()
         if not effective_query:
@@ -905,9 +905,9 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
                 content={"detail": "Failed to generate retrieval explanation."},
             )
 
-    @app.post("/memory/explain")
-    @app.post("/explain")
-    async def memory_explain_post(request: Request) -> dict[str, Any]:
+    @app.post("/memory/explain", response_model=dict[str, Any])
+    @app.post("/explain", response_model=dict[str, Any])
+    async def memory_explain_post(request: Request) -> dict[str, Any] | JSONResponse:
         """POST variant of /memory/explain (accepts JSON body or query string)."""
         try:
             body = await request.json()
@@ -979,8 +979,8 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         """List active Git branches with per-branch fact/episode counts."""
         return await asyncio.to_thread(_list_branches_sync, repo_identifier)
 
-    @app.post("/memory/branch/merge")
-    async def memory_branch_merge(request: BranchMergeRequest) -> dict[str, Any]:
+    @app.post("/memory/branch/merge", response_model=dict[str, Any])
+    async def memory_branch_merge(request: BranchMergeRequest) -> dict[str, Any] | JSONResponse:
         """Promote validated feature-branch memories into the target (trunk) branch."""
         source = request.source_branch.strip()
         target = (request.target_branch or "main").strip()

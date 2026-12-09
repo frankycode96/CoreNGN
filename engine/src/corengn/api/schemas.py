@@ -301,7 +301,7 @@ class MemoryRetainRequest(BaseModel):
     # Backward-compatible legacy CoreNGN retain fields.
     fsm_node_id: Optional[FsmNodeId] = None
     policy: RetainPolicy = Field(default=RetainPolicy.PERSISTENT)
-    ttl_seconds: Optional[int] = Field(None, ge=1)
+    ttl_seconds: Optional[int] = Field(default=None, ge=1)
     payload: dict[str, Any] = Field(default_factory=dict)
 
 

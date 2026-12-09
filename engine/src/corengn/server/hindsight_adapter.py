@@ -421,17 +421,17 @@ class CoreNGNServerContext:
                 parsed_value = json.loads(raw_value)
             except (ValueError, TypeError):
                 parsed_value = raw_value
-            fact = DeclarativeFact(
-                id=int(row["id"]),
-                repo_identifier=str(row["repo_identifier"]),
-                git_branch=str(row["git_branch"]),
-                category=str(row["category"]),
-                key=str(row["key"]),
-                value=parsed_value,
-                memory_type=str(row["memory_type"]),
-                pinned=bool(int(row["pinned"])),
-                updated_at=str(row["updated_at"]),
-            )
+            fact = DeclarativeFact.model_validate({
+                "id": int(row["id"]),
+                "repo_identifier": str(row["repo_identifier"]),
+                "git_branch": str(row["git_branch"]),
+                "category": str(row["category"]),
+                "key": str(row["key"]),
+                "value": parsed_value,
+                "memory_type": str(row["memory_type"]),
+                "pinned": bool(int(row["pinned"])),
+                "updated_at": str(row["updated_at"]),
+            })
             item = self.mapper.fact_to_mental_model_item(fact, score=0.9 if int(row["pinned"]) else 0.75)
             decl_items.append(
                 (item.score, {**item.model_dump(), "recency_decay": compute_recency_decay(str(row["updated_at"]))})

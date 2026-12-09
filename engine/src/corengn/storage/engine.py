@@ -449,7 +449,8 @@ class MemoryEngine:
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (repo_identifier, git_branch, task, final_artifact, tags_json, quality_score, int(bool(pinned)), created_at),
             )
-            episode_id = int(cur.lastrowid)
+            episode_id = cur.lastrowid
+            assert episode_id is not None, "Episode INSERT did not return a row ID"
             if embedding is not None:
                 conn.execute(
                     "INSERT INTO episodic_vec (id, dim, embedding, created_at)"
@@ -638,7 +639,8 @@ class MemoryEngine:
                         row["created_at"],
                     ),
                 )
-                new_ep_id = int(cur.lastrowid)
+                new_ep_id = cur.lastrowid
+                assert new_ep_id is not None, "Episode INSERT did not return a row ID"
                 # Copy vector row from episodic_vec if present so vectors are never lost on merge
                 vec_row = conn.execute(
                     "SELECT dim, embedding, created_at FROM episodic_vec WHERE id=?",

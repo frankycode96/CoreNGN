@@ -13,15 +13,14 @@ class AuditEntry(TypedDict):
     details: dict[str, Any]
 
 
-class BridgeGraphState(TypedDict, total=False):
-    """State schema governing the 4-node Hybrid Agent Bridge StateGraph.
+class BridgeGraphUpdates(TypedDict, total=False):
+    """Fields written by nodes or optionally provided at initialization.
 
     Note: The isolated sub-worker scratchpad is intentionally excluded from
     this state schema to enforce strict memory isolation and prevent context bloat.
     """
 
     # Input specification
-    task: str
     thread_id: str
     declarative_updates: dict[str, dict[str, Any]]
     tags: list[str]
@@ -53,3 +52,9 @@ class BridgeGraphState(TypedDict, total=False):
 
     # Deterministic execution trace
     audit_trail: list[AuditEntry]
+
+
+class BridgeGraphState(BridgeGraphUpdates):
+    """Macro-FSM state with the task required at every node."""
+
+    task: str

@@ -25,7 +25,7 @@ from agent_bridge.memory.engine import LocalMemoryEngine
 from agent_bridge.memory.episodic import EpisodicMemoryStore
 from agent_bridge.memory.injector import ContextInjector
 from agent_bridge.memory.journal import ReasoningJournalStore
-from agent_bridge.orchestrator.state import AuditEntry, BridgeGraphState
+from agent_bridge.orchestrator.state import AuditEntry, BridgeGraphState, BridgeGraphUpdates
 from agent_bridge.orchestrator.subworker import AsyncLLMCallable, IsolatedSubWorker
 
 
@@ -64,7 +64,7 @@ class HybridAgentBridgeRunner:
     # ------------------------------------------------------------------
     # Node 1: Context_Loader
     # ------------------------------------------------------------------
-    def context_loader_node(self, state: BridgeGraphState) -> dict[str, Any]:
+    def context_loader_node(self, state: BridgeGraphState) -> BridgeGraphUpdates:
         """Pure Python extraction of Repo Truth, declarative facts, and salient episodes (< 800 tokens)."""
         task = state["task"]
         thread_id = state.get("thread_id") or "default-thread"
@@ -129,7 +129,7 @@ class HybridAgentBridgeRunner:
     # ------------------------------------------------------------------
     # Node 2: SubWorker_Node
     # ------------------------------------------------------------------
-    def subworker_node(self, state: BridgeGraphState) -> dict[str, Any]:
+    def subworker_node(self, state: BridgeGraphState) -> BridgeGraphUpdates:
         """Sandboxed exploratory sub-cluster with mandatory 120s timeout and scratchpad cleanup."""
         task = state["task"]
         thread_id = state.get("thread_id") or "default-thread"
@@ -182,7 +182,7 @@ class HybridAgentBridgeRunner:
     # ------------------------------------------------------------------
     # Node 3: System1_Gatekeeper
     # ------------------------------------------------------------------
-    def system1_gatekeeper_node(self, state: BridgeGraphState) -> dict[str, Any]:
+    def system1_gatekeeper_node(self, state: BridgeGraphState) -> BridgeGraphUpdates:
         """System-1 Gatekeeper validating syntax, 5-layer sandbox safety, and compliance via Score + Noul."""
         task = state["task"]
         thread_id = state.get("thread_id") or "default-thread"
@@ -244,7 +244,7 @@ class HybridAgentBridgeRunner:
     # ------------------------------------------------------------------
     # Node 4: Episodic_Consolidator
     # ------------------------------------------------------------------
-    def episodic_consolidator_node(self, state: BridgeGraphState) -> dict[str, Any]:
+    def episodic_consolidator_node(self, state: BridgeGraphState) -> BridgeGraphUpdates:
         """Compaction node: discards intermediate messages, saves validated artifact, and deduplicates."""
         task = state["task"]
         thread_id = state.get("thread_id") or "default-thread"

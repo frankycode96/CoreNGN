@@ -50,36 +50,45 @@ class TracerEventBus(RingEventBus[dict[str, Any]]):
 
     def publish_sync(
         self,
-        event_type: str,
+        event_or_type: Any = None,
         thread_id: str = "default",
         node_name: Optional[str] = None,
         status: str = "ok",
         payload: dict[str, Any] | None = None,
+        **extra: Any,
     ) -> dict[str, Any]:
         """Synchronously publish one event to the ring buffer and all live subscribers."""
+        # Keep the original keyword for existing tracer callers.
+        if event_or_type is None:
+            if "event_type" not in extra:
+                raise TypeError("A tracer event or event type is required")
+            event_or_type = extra.pop("event_type")
         return super().publish_sync(
-            event_type,
+            event_or_type,
             thread_id=thread_id,
             node_name=node_name,
             status=status,
             payload=payload,
+            **extra,
         )
 
     async def publish(
         self,
-        event_type: str,
+        event_or_type: Any = None,
         thread_id: str = "default",
         node_name: Optional[str] = None,
         status: str = "ok",
         payload: dict[str, Any] | None = None,
+        **extra: Any,
     ) -> dict[str, Any]:
         """Async publisher mirroring :meth:`publish_sync` for event-loop callers."""
         return self.publish_sync(
-            event_type=event_type,
+            event_or_type,
             thread_id=thread_id,
             node_name=node_name,
             status=status,
             payload=payload,
+            **extra,
         )
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -27,7 +27,7 @@ class GraphExportHtmlRequest(BaseModel):
     repo: Optional[str] = None
 
 
-def _raise_for_graph_error(exc: GraphValidationError) -> None:
+def _raise_for_graph_error(exc: GraphValidationError) -> NoReturn:
     raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 

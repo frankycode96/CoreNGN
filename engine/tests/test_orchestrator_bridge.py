@@ -41,12 +41,13 @@ def test_subworker_internal_multi_round_convergence_and_scratchpad_cleanup(tmp_p
         declarative_updates={"math": {"norm_type": "L2"}},
     )
 
-    assert state["status"] == "consolidated"
-    assert state["subworker_rounds_used"] == 2
-    assert state["scratchpad_destroyed"] is True
-    assert state["gatekeeper_passed"] is True
-    assert state["consolidated_episode_id"] is not None
-    assert state["context_tokens"] < 800
+    assert state.get("status") == "consolidated"
+    assert state.get("subworker_rounds_used") == 2
+    assert state.get("scratchpad_destroyed") is True
+    assert state.get("gatekeeper_passed") is True
+    assert state.get("consolidated_episode_id") is not None
+    context_tokens = state.get("context_tokens")
+    assert context_tokens is not None and context_tokens < 800
 
     # Verify episode is persisted in SQLite FTS5 & vector table
     episodic = EpisodicMemoryStore(runner.engine)
@@ -82,12 +83,12 @@ def test_macro_fsm_gatekeeper_retry_loop(tmp_path: Path) -> None:
     runner = HybridAgentBridgeRunner(config=cfg, llm_callable=_macro_retry_llm)
     state = runner.run(task="Write Python function fixed_syntax_parser to parse payload string")
 
-    assert state["status"] == "consolidated"
-    assert state["retry_count"] == 1
-    assert state["gatekeeper_passed"] is True
-    assert state["consolidated_episode_id"] == 1
+    assert state.get("status") == "consolidated"
+    assert state.get("retry_count") == 1
+    assert state.get("gatekeeper_passed") is True
+    assert state.get("consolidated_episode_id") == 1
 
-    node_sequence = [entry["node"] for entry in state["audit_trail"]]
+    node_sequence = [entry["node"] for entry in state.get("audit_trail", [])]
     assert node_sequence == [
         "Context_Loader",
         "SubWorker_Node",
@@ -120,5 +121,6 @@ def test_cli_init_upsert_run_and_inspect(tmp_path: Path) -> None:
 
     engine = LocalMemoryEngine(db_path=db_file)
     stats = engine.inspect_stats()
-    assert stats["declarative_facts_count"] >= 5
+    facts_count = stats["declarative_facts_count"]
+    assert isinstance(facts_count, int) and facts_count >= 5
     assert stats["episodic_artifacts_count"] == 1

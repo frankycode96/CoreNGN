@@ -148,6 +148,7 @@ class TestLegacySchemaMigration:
                 versions_now = [r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()]
                 assert versions_now == versions_first
                 row = reopened.get_fact("legacy", "version")
+                assert row is not None
                 assert json.loads(row["value_json"]) == "1.0"
             finally:
                 reopened.pool.release(conn)

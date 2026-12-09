@@ -207,7 +207,7 @@ class TestRecallTokenCeiling:
 
 class TestTracerWebSocket:
     def test_ws_welcome_and_live_retain_frame(self, app_and_client):
-        _, client = app_and_client
+        app, client = app_and_client
         with client.websocket_connect("/ws/tracer") as ws:
             welcome = ws.receive_json()
             assert welcome["type"] == "welcome"
@@ -233,6 +233,12 @@ class TestTracerWebSocket:
             frame = ws.receive_json()
             assert frame["event_type"] == "memory_transaction"
             assert frame["payload"]["action"] == "retain"
+
+            # The base publisher's keyword must deliver to the same subscribers.
+            event = app.state.corengn.bus.publish_sync(event_or_type="test_probe")
+            probe = ws.receive_json()
+            assert probe["event_type"] == "test_probe"
+            assert probe["seq"] == event["seq"] == frame["seq"] + 1
 
     def test_ws_live_recall_frame(self, app_and_client):
         _, client = app_and_client

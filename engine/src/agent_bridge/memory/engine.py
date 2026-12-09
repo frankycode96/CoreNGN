@@ -26,7 +26,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 import numpy as np
 
@@ -44,6 +44,9 @@ from corengn_kernel.storage import (
     sqlite_cosine_similarity as _sqlite_cosine_similarity,
     validate_sql_identifier,
 )
+
+if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
 
 logger = logging.getLogger(__name__)
 
@@ -473,7 +476,7 @@ class LocalMemoryEngine:
         ]
 
     @contextmanager
-    def langgraph_checkpointer(self) -> Iterator[object]:
+    def langgraph_checkpointer(self) -> Iterator[BaseCheckpointSaver]:
         """Yield a Working Memory checkpointer backed by the unified SQLite database."""
         try:
             from langgraph.checkpoint.sqlite import SqliteSaver  # type: ignore[import-untyped]
