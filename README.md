@@ -11,7 +11,7 @@
 
 *Stop letting runaway prompts eat your local LLM's KV-cache. CoreNGN gives your local coding agents structured long-term memory, sub-millisecond AST gating, and surgical context retrieval—without allocating a single megabyte of GPU VRAM.*
 
-[Why CoreNGN?](#the-problem-were-solving) • [Monorepo Layout](#monorepo-layout) • [Architecture](#how-it-works-under-the-hood) • [Quickstart](#get-started-in-60-seconds) • [CLI Commands](#command-line-toolkit) • [Desktop GUI](#desktop-gui--avalonia-client) • [OMP Integration](#working-with-omp--local-runtimes)
+[Why CoreNGN?](#-the-problem-were-solving) • [Monorepo Layout](#-monorepo-layout) • [Architecture](#-how-it-works-under-the-hood) • [Code Graph](#-code-knowledge-graph--project-registry) • [Quickstart](#-get-started-in-60-seconds) • [CLI Commands](#-command-line-toolkit) • [Desktop GUI](#-desktop-gui-avalonia-client) • [OMP Integration](#-working-with-omp--local-runtimes) • [Pi Extension](#-pi-integration-code-graph-extension)
 
 ---
 
@@ -41,14 +41,19 @@ CoreNGN is a single repository with three consolidated, independently buildable 
 ```text
 CoreNGN/
 ├── engine/                  # Python runtime (canonical source of truth)
-│   ├── src/corengn/         #   unified package: cli.py, server/, api/, memory/, orchestrator/…
+│   ├── src/corengn/         #   unified package: cli.py, server/, api/, memory/, graph/, orchestrator/…
 │   ├── src/agent_bridge/    #   legacy import path — fully delegated to corengn.*
-│   └── tests/               #   76 pytest suites incl. live E2E daemon harness (Phase E)
-├── ui-desktop/              # .NET 8 Avalonia desktop client (57 xUnit tests)
-│   ├── CoreNGN.UI.Core/     #   ICoreNgnApiClient, SSE reader, ViewModels, tracer canvas
+│   └── tests/               #   123 pytest tests incl. live E2E daemon harness (Phase E)
+├── ui-desktop/              # .NET 8 Avalonia desktop client
+│   ├── CoreNGN.UI.Core/     #   ICoreNgnApiClient, SSE reader, ViewModels, tracer canvas, Graph Explorer
 │   ├── CoreNGN.UI.Desktop/  #   App shell: Time Travel editor, Explain panel, keybindings
 │   ├── packaging/           #   corengn-ui.desktop + run-linux.sh deployment assets
 │   └── artifacts/           #   self-contained single-file publishes (linux-x64 / win-x64)
+├── packages/                # vendored shared libraries
+│   ├── corengn-kernel/      #   security & kernel primitives shared by engine and tooling
+│   ├── CoreNGN.UI.Foundation/ # shared Avalonia UI foundation
+│   └── ngn-graph/           #   dependency-free SQLite+FTS5 knowledge-graph store & CTE queries
+├── integrations/pi/         # Pi coding-agent Code Graph extension (codegraph.ts)
 ├── adapters/omp/            # OMP Exobrain/Hindsight configuration template
 ├── examples/                # runnable task & config samples
 └── .env.example             # all daemon/UI/engine environment keys, documented
@@ -87,6 +92,18 @@ flowchart LR
 ### Absolute Truth Hierarchy
 When there's a conflict between what was said in the past and what's on disk today, CoreNGN enforces an unambiguous rule:
 $$\mathbf{Repo\ State\ (Live\ Disk)} \;\;>\;\; \mathbf{Declarative\ Rules\ (RULE)} \;\;>\;\; \mathbf{Episodic\ Memories}$$
+
+---
+
+## 🕸️ Code Knowledge Graph & Project Registry
+
+CoreNGN indexes your repositories into an AST-level knowledge graph (via the vendored `ngn-graph` store + `graphifyy` tree-sitter extraction) and keeps it **zero-VRAM on CPU**, alongside the memory tiers:
+
+- **Index & query:** `POST /graph/index` builds a per-project scope; `GET /graph/search|neighbors|path|impact|context` traverse nodes and edges; `GET /graph/export-html` renders a shareable graph report; `DELETE /graph/repo` and `POST /graph/purge` remove scopes with disk-cache purge.
+- **Memory ↔ code links:** retained Hindsight memories are linked to the symbols they cite (`kg_memory_links`), so a bank recall can attach up to 5 direct code-context entries scoped to the current repository — zero extra tokens when no links exist.
+- **Project registry:** `GET/POST /projects`, `GET /projects/resolve`, `PATCH /projects/{id}/root` register local project roots. Each project gets a stable 32-hex ID, a graph scope, and a dedicated memory scope — the Hindsight-native API accepts reserved `project:<32-hex>` bank IDs so every project keeps its own isolated memory bank with exact-scope recall (no global fallback leakage).
+
+The desktop client exposes the same surface through the **Graph Explorer**: folder picker, index status, node/edge browsing, project registration, and one-click graph delete / purge-all.
 
 ---
 
@@ -130,7 +147,7 @@ curl -s http://127.0.0.1:8765/health
 # {"status":"ok","wal_status":"WAL","vram_bytes_used":0,"active_sessions":0,…}
 ```
 
-Daemon endpoints: `/health` · `/models` · `/recall` · `/retain` (OMP Hindsight) · `/pipeline/run|intercept|resume` (Time Travel) · streams on `/ws/tracer` (WebSocket), `/telemetry/stream` + `/ws/tracer/sse` (SSE).
+Daemon endpoints: `/health` · `/models` · `/recall` · `/retain` (OMP Hindsight) · `/pipeline/run|intercept|resume` (Time Travel) · `/projects` (project registry) · `/graph/*` (Code Graph: index, search, neighbors, path, impact, context, export-html, purge) · `/v1/default/banks/{bank}/memories|documents` (Hindsight-native API) · streams on `/ws/tracer` (WebSocket), `/telemetry/stream` + `/ws/tracer/sse` (SSE).
 
 ---
 
@@ -173,7 +190,7 @@ corengn benchmark --iterations 100 --format both
 
 ## 🖥️ Desktop GUI (Avalonia Client)
 
-The desktop console is a native .NET 8 Avalonia app — no Electron, no webview. It connects to the daemon and renders live telemetry: tracer canvas with macro-FSM node transitions, memory vault with pin/forget curation, runtime doctor, Time Travel intercept/resume controls (AvaloniaEdit draft editor), and an Explain panel showing per-item token-budget math.
+The desktop console is a native .NET 8 Avalonia app — no Electron, no webview. It connects to the daemon and renders live telemetry: tracer canvas with macro-FSM node transitions, memory vault with pin/forget curation, runtime doctor, Time Travel intercept/resume controls (AvaloniaEdit draft editor), an Explain panel showing per-item token-budget math, and the **Graph Explorer** for indexing, browsing, and managing project code graphs and registrations.
 
 ### Build & Run from Source
 
@@ -273,6 +290,21 @@ Every `POST /retain` carries a System-1 gatekeeper verdict; every `GET /recall` 
 
 ---
 
+## 🧩 Pi Integration (Code Graph Extension)
+
+[`integrations/pi/`](integrations/pi/) ships a maintained Pi coding-agent extension that exposes project-aware Code Graph tools (`project_resolve`, `graph_search`, `graph_neighbors`, `graph_path`, `graph_impact`, `graph_context`) backed by the CoreNGN project registry — Pi never keeps a second registry:
+
+```sh
+ext="$HOME/.pi/agent/extensions/codegraph"
+install -d "$ext"
+install -m 644 integrations/pi/codegraph.ts "$ext/index.ts"
+install -m 644 integrations/pi/project-scope.ts "$ext/project-scope.ts"
+```
+
+When the indexed graph returns zero hits (or the project is unindexed/stale), `graph_search` falls back to a bounded literal `rg` search strictly inside the verified project root. Requires Pi 1.8.0, a running CoreNGN daemon with the `/projects` API, and `rg`. Full behavior contract: [`integrations/pi/README.md`](integrations/pi/README.md).
+
+---
+
 ## 🔒 Zero-VRAM Guarantee
 
 CoreNGN is **CPU-only by construction**: embeddings run as float32 CPU vectors, retrieval is FTS5 BM25 + RRF, and no CUDA/ROCm runtime is ever loaded. The invariant is verified at three levels:
@@ -288,10 +320,10 @@ CoreNGN is **CPU-only by construction**: embeddings run as float32 CPU vectors, 
 CoreNGN ships with an exhaustive, zero-mock test suite:
 
 ```bash
-# Python engine — 76 tests (unit + live E2E daemon harness)
+# Python engine — 123 tests (unit + project registry + live E2E daemon harness)
 .venv/bin/python -m pytest
 
-# .NET desktop client — 57 xUnit tests
+# .NET desktop client — 81 xUnit tests
 dotnet test ui-desktop/CoreNGN.UI.sln -c Release
 ```
 
