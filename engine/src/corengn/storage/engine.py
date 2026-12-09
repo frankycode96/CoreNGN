@@ -21,38 +21,25 @@ from __future__ import annotations
 import json
 import logging
 import os
-import platform
-import queue
-import re
 import sqlite3
-import struct
-import sys
-import threading
-import time
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterator
 
 import numpy as np
-
-from agent_bridge.memory.engine import (
-    ConnectionPool,
-    PoolExhaustedError,
-    RemoteMountError,
-    _SQL_IDENTIFIER_RE,
-    _sqlite_cosine_similarity as _cosine_similarity_udf,
-    assert_local_storage,
-    detect_sqlite_vec_platform_guidance,
-    validate_sql_identifier,
-)
 from corengn_kernel.storage import (
-    SQLiteWALPool,
-    cosine_matrix_scores,
     pack_f32,
-    rrf_fuse,
-    unpack_f32,
     unpack_f32_list,
 )
+
+from agent_bridge.memory.engine import (
+    _SQL_IDENTIFIER_RE,
+    ConnectionPool,
+    assert_local_storage,
+    validate_sql_identifier,
+)
+
+# Preserve the exception exports consumed by corengn.storage.
+from agent_bridge.memory.engine import PoolExhaustedError as PoolExhaustedError
+from agent_bridge.memory.engine import RemoteMountError as RemoteMountError
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +95,8 @@ CREATE TABLE IF NOT EXISTS declarative_facts (
     access_count INTEGER NOT NULL DEFAULT 0,
     expires_at TEXT,
     updated_at TEXT NOT NULL,
-    CONSTRAINT uq_declarative_repo_branch_cat_key UNIQUE (repo_identifier, git_branch, category, key)
+    CONSTRAINT uq_declarative_repo_branch_cat_key
+                            UNIQUE (repo_identifier, git_branch, category, key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_declarative_repo_branch_cat_key
@@ -260,15 +248,17 @@ class MemoryEngine:
                         access_count INTEGER NOT NULL DEFAULT 0,
                         expires_at TEXT,
                         updated_at TEXT NOT NULL,
-                        CONSTRAINT uq_declarative_repo_branch_cat_key UNIQUE (repo_identifier, git_branch, category, key)
+                        CONSTRAINT uq_declarative_repo_branch_cat_key
+                            UNIQUE (repo_identifier, git_branch, category, key)
                     );
                     """
                 )
                 conn.execute(
-                    "INSERT INTO declarative_facts"
+                    "INSERT INTO declarative_facts"  # noqa: S608 - fixed legacy column expressions
                     " (id, repo_identifier, git_branch, category, key, value_json,"
                     "  memory_type, pinned, access_count, expires_at, updated_at)"
-                    f" SELECT id, ?, ?, category, key, value_json, {mem_type_expr}, {pinned_expr}, {access_expr}, {expires_expr}, updated_at"
+                    f" SELECT id, ?, ?, category, key, value_json, {mem_type_expr}, {pinned_expr}, "
+                    f"{access_expr}, {expires_expr}, updated_at"
                     " FROM _legacy_declarative_facts;",
                     ("workspace:default", "default", "FACT", 0, 0),
                 )
@@ -297,7 +287,7 @@ class MemoryEngine:
                     """
                 )
                 conn.execute(
-                    "INSERT INTO episodic_artifacts"
+                    "INSERT INTO episodic_artifacts"  # noqa: S608 - fixed legacy column expressions
                     " (id, repo_identifier, git_branch, task, final_artifact,"
                     "  tags_json, quality_score, pinned, created_at)"
                     f" SELECT id, ?, ?, task, final_artifact, {tags_expr}, {qual_expr}, {pin_expr}, created_at"
@@ -356,12 +346,11 @@ class MemoryEngine:
                 " WHERE repo_identifier=? AND git_branch=? AND category=? AND key=?",
                 (repo_identifier, git_branch, category, key),
             ).fetchone()
-            if existing is not None and int(existing["pinned"]) == 1:
-                if respect_pin and pinned is not False:
-                    raise PinnedFactError(
-                        f"Declarative fact ({category!r}, {key!r}) on branch "
-                        f"{git_branch!r} is pinned (immutable) and cannot be overwritten."
-                    )
+            if existing is not None and int(existing["pinned"]) == 1 and respect_pin and pinned is not False:
+                raise PinnedFactError(
+                    f"Declarative fact ({category!r}, {key!r}) on branch "
+                    f"{git_branch!r} is pinned (immutable) and cannot be overwritten."
+                )
             if pinned is not None:
                 pin_int = int(bool(pinned))
             elif existing is None and memory_type.upper() == "RULE":
@@ -447,10 +436,13 @@ class MemoryEngine:
                 "INSERT INTO episodic_artifacts (repo_identifier, git_branch, task,"
                 " final_artifact, tags_json, quality_score, pinned, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (repo_identifier, git_branch, task, final_artifact, tags_json, quality_score, int(bool(pinned)), created_at),
+                (
+                    repo_identifier, git_branch, task, final_artifact, tags_json, quality_score,
+                    int(bool(pinned)), created_at,
+                ),
             )
             episode_id = cur.lastrowid
-            assert episode_id is not None, "Episode INSERT did not return a row ID"
+            assert episode_id is not None, "Episode INSERT did not return a row ID"  # noqa: S101 - internal SQLite invariant
             if embedding is not None:
                 conn.execute(
                     "INSERT INTO episodic_vec (id, dim, embedding, created_at)"
@@ -475,7 +467,7 @@ class MemoryEngine:
         def _do(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             placeholders = ", ".join("?" for _ in branches)
             return conn.execute(
-                "SELECT e.* FROM episodic_fts f"
+                "SELECT e.* FROM episodic_fts f"  # noqa: S608 - only bound branch placeholders are generated
                 " JOIN episodic_artifacts e ON e.id = f.rowid"
                 " WHERE episodic_fts MATCH ? AND e.repo_identifier=? AND e.git_branch IN (" + placeholders + ")"
                 " ORDER BY rank LIMIT ?",
@@ -499,7 +491,7 @@ class MemoryEngine:
         def _do(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             placeholders = ", ".join("?" for _ in branches)
             return conn.execute(
-                "SELECT e.*, cosine_similarity(v.embedding, ?) AS score"
+                "SELECT e.*, cosine_similarity(v.embedding, ?) AS score"  # noqa: S608 - only bound branch placeholders are generated
                 " FROM episodic_vec v JOIN episodic_artifacts e ON e.id = v.id"
                 " WHERE e.repo_identifier=? AND e.git_branch IN (" + placeholders + ")"
                 " ORDER BY score DESC LIMIT ?",
@@ -640,7 +632,7 @@ class MemoryEngine:
                     ),
                 )
                 new_ep_id = cur.lastrowid
-                assert new_ep_id is not None, "Episode INSERT did not return a row ID"
+                assert new_ep_id is not None, "Episode INSERT did not return a row ID"  # noqa: S101 - internal SQLite invariant
                 # Copy vector row from episodic_vec if present so vectors are never lost on merge
                 vec_row = conn.execute(
                     "SELECT dim, embedding, created_at FROM episodic_vec WHERE id=?",

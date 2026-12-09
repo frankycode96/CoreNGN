@@ -25,10 +25,9 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from corengn.api.schemas import MentalModelType, RecalledItem
 from agent_bridge.memory.declarative import DeclarativeFact
 from agent_bridge.memory.episodic import EpisodicArtifact
-
+from corengn.api.schemas import MentalModelType, RecalledItem
 
 # ---------------------------------------------------------------------------
 # Canonical taxonomy tables (write + read paths)
@@ -295,7 +294,7 @@ class MentalModelMapper:
             for item in ordered:
                 line = f"- {item.key_or_task}: {item.content}"[:240]
                 trial_tokens = total_tokens + _estimate(header) + sum(
-                    _estimate(l) for l in section_lines[1:]
+                    _estimate(section_line) for section_line in section_lines[1:]
                 ) + _estimate(line)
                 if trial_tokens > ceiling:
                     truncated = True
@@ -325,9 +324,9 @@ class MentalModelMapper:
 
 
 __all__ = [
-    "MentalModelMapper",
+    "DECISION_MEMORY_TYPES",
+    "MENTAL_MODEL_CATEGORIES",
     "MENTAL_MODEL_CATEGORY",
     "MENTAL_MODEL_MEMORY_TYPE",
-    "MENTAL_MODEL_CATEGORIES",
-    "DECISION_MEMORY_TYPES",
+    "MentalModelMapper",
 ]
