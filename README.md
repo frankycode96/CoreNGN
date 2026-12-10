@@ -16,6 +16,13 @@
 
 </div>
 
+## Current project status
+
+- **Daemon:** Local-only by default. `corengn serve` requires a non-empty `CORENGN_AUTH_TOKEN` for non-loopback binds; the existing Host-header and CORS policies still apply.
+- **AST checks:** The validator is a preflight filter, not an isolation boundary. CI runs a benign snippet smoke test on Windows; it does not verify isolation of untrusted code.
+- **Compatibility:** Orchestrator state types remain available from both `corengn` and `agent_bridge`. The rest of the namespace migration is incremental. Python LLM settings prefer `CORENGN_LLM_BASE_URL` and `CORENGN_LLM_MODEL`, with [legacy fallbacks documented in `.env.example`](.env.example). Existing database routing is unchanged.
+- **Verification:** [GitHub Actions](https://github.com/frankycode96/CoreNGN/actions/workflows/ci.yml) runs the Python engine suite, the .NET 8 build and tests, and the Windows snippet smoke test.
+
 ## 💡 The Problem We're Solving
 
 If you've ever tried running local agentic workflows with **Ollama**, **llama.cpp**, or **vLLM**, you've probably hit the same wall:
