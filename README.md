@@ -21,7 +21,8 @@
 - **Daemon:** Local-only by default. `corengn serve` requires a non-empty `CORENGN_AUTH_TOKEN` for non-loopback binds; the existing Host-header and CORS policies still apply.
 - **AST checks:** The validator is a preflight filter, not an isolation boundary. CI runs a benign snippet smoke test on Windows; it does not verify isolation of untrusted code.
 - **Compatibility:** Orchestrator state types remain available from both `corengn` and `agent_bridge`. The rest of the namespace migration is incremental. Python LLM settings prefer `CORENGN_LLM_BASE_URL` and `CORENGN_LLM_MODEL`, with [legacy fallbacks documented in `.env.example`](.env.example). Existing database routing is unchanged.
-- **Verification:** [GitHub Actions](https://github.com/frankycode96/CoreNGN/actions/workflows/ci.yml) runs the Python engine suite, the .NET 8 build and tests, and the Windows snippet smoke test.
+- **Memory writes:** `/retain` and `/memory/retain` reject incomplete declarative facts with HTTP 422. Intentional discards return `retained: false` with a `reason`; HTTP 200 alone does not confirm a write. See the [Hindsight adapter guide](adapters/hindsight/README.md) for UTF-8 requests on Windows.
+- **Verification:** [GitHub Actions](https://github.com/frankycode96/CoreNGN/actions/workflows/ci.yml) runs the full Python engine suite on Linux and Windows, the .NET 8 build and tests, and a separate Windows snippet smoke test.
 
 ## 💡 The Problem We're Solving
 
