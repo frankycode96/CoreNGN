@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   python-engine:
     name: Python Engine (pytest)
@@ -34,6 +37,27 @@ jobs:
         env:
           PYTHONPATH: engine/src
         run: .venv/bin/python -m pytest engine/tests -q
+
+  windows-snippet-smoke:
+    name: Python snippet smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install validator dependency
+        run: python -m pip install "pydantic>=2,<3"
+      - name: Run a benign snippet
+        env:
+          PYTHONPATH: engine/src/agent_bridge/sandbox
+        run: >-
+          python -c "from validator import CodeSandboxValidator;
+          validator = CodeSandboxValidator();
+          result = validator.execute_sandboxed_snippet('print(21 * 2)');
+          assert result['executed'] and result['returncode'] == 0, result;
+          assert result['stdout'].strip() == '42', result"
 
   dotnet-ui:
     name: .NET Desktop UI (build & test)
