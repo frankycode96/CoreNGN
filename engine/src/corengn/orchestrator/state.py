@@ -1,7 +1,5 @@
-"""CoreNGN unified namespace — re-exported from :mod:`agent_bridge.orchestrator.state`.
+"""Public CoreNGN import path for the shared orchestration state schema."""
 
-Canonical implementation lives in the agent_bridge package; this module keeps
-the corengn import surface complete and backward compatible.
-"""
+from corengn._orchestrator_state import AuditEntry, BridgeGraphState, BridgeGraphUpdates
 
-from agent_bridge.orchestrator.state import *  # noqa: F403
+__all__ = ["AuditEntry", "BridgeGraphState", "BridgeGraphUpdates"]
