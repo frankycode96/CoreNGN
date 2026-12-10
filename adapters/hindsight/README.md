@@ -13,8 +13,8 @@ From the repository root (or with `corengn` installed from `engine/`):
 # Bind to localhost only (default) — safe for single-machine development.
 corengn serve --host 127.0.0.1 --port 8765
 
-# Or, if the agent runs on another machine of the same LAN/Tailscale to reach it:
-corengn serve --host <tailscale-ip> --port 8765
+# For a non-loopback bind, first set CORENGN_AUTH_TOKEN securely in the environment.
+# A token allows the listener to start; it does not change the allowed Host headers.
 ```
 
 The daemon prints its bind address and the endpoint map:
@@ -55,18 +55,7 @@ memory:
 
 ### Tailscale (remote / multi-machine)
 
-Use the daemon's MagicDNS name or Tailscale IP so the agent can reach it across machines without
-exposing a public port:
-
-```yaml
-memory:
-  provider: hindsight
-  endpoint: http://corengn.tailnet-1234.ts.net:8765   # or http://100.x.y.z:8765
-```
-
-> The daemon enables CORS (`allow_origins=["*"]`) so browser-based agent dashboards and the
-> Tailscale interface both work out of the box. For untrusted networks, restrict `--host` to
-> your Tailscale interface rather than `0.0.0.0`.
+Direct requests using a Tailscale IP or MagicDNS name are not supported by the default Host-header policy. For remote use, keep the daemon bound to loopback and use a trusted tunnel with a loopback endpoint on the client. If a token is configured, send it as a Bearer credential on protected requests. The daemon does not enable wildcard CORS.
 
 ## 3. Observe live memory transactions
 

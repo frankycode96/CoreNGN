@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 
-from agent_bridge.config import BridgeConfig
+from agent_bridge.config import BridgeConfig, load_repo_dotenv
 from agent_bridge.memory.curation import MemoryCurator
 from agent_bridge.memory.declarative import DeclarativeMemoryStore
 from agent_bridge.memory.engine import LocalMemoryEngine
@@ -197,8 +199,6 @@ def _build_parser() -> argparse.ArgumentParser:
     bench_p.add_argument("--iterations", type=int, default=100, help="Synthetic persistence iterations (default: 100)")
     bench_p.add_argument("--format", choices=["markdown", "json", "both"], default="both")
     # 10. `agentic serve` (Phase A Hindsight daemon)
-    import os
-
     default_host = os.environ.get("CORENGN_HOST", "127.0.0.1")
     try:
         default_port = int(os.environ.get("CORENGN_PORT", "8766"))
@@ -234,6 +234,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "serve":
+        try:
+            loopback = ip_address(args.host).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            load_repo_dotenv(args.repo_root)
+            if not os.environ.get("CORENGN_AUTH_TOKEN", "").strip():
+                parser.error("serve requires CORENGN_AUTH_TOKEN unless --host is a loopback IP address")
+
         # Delegate to the CoreNGN Exobrain daemon (own context, no agent_bridge stores).
         import uvicorn
 
@@ -263,11 +272,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         info = engine.initialize()
         if args.seed_defaults:
             decl.upsert_fact(
-                "architecture", "persistence_engine", "SQLite WAL + FTS5 + CPU float32 vectors", respect_pin=False,
+                "architecture",
+                "persistence_engine",
+                "SQLite WAL + FTS5 + CPU float32 vectors",
+                respect_pin=False,
             )
             decl.upsert_fact("architecture", "context_budget_tokens", 800, respect_pin=False)
             decl.upsert_fact(
-                "architecture", "truth_hierarchy", "Repo Truth > Declarative > Episodic", respect_pin=False,
+                "architecture",
+                "truth_hierarchy",
+                "Repo Truth > Declarative > Episodic",
+                respect_pin=False,
             )
         print(json.dumps({"status": "initialized", **info}, indent=2))
         return 0

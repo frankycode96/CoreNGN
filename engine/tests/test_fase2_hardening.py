@@ -30,9 +30,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.responses import Response
 from starlette.websockets import WebSocketDisconnect
 
-from agent_bridge.cli import _build_parser
+from agent_bridge.cli import _build_parser, main
 from agent_bridge.config import BridgeConfig
 from agent_bridge.memory.curation import MemoryCurator
 from agent_bridge.memory.declarative import DeclarativeMemoryStore
@@ -51,6 +52,71 @@ from corengn.storage.mental_models import MentalModelMapper
 
 
 class TestServerSecurityHardening:
+    @pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.0.2.1"])  # noqa: S104 - startup is rejected
+    @pytest.mark.parametrize("token", [None, " \t"])
+    def test_serve_rejects_non_loopback_without_token(
+        self,
+        host: str,
+        token: str | None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("# Empty local configuration\n", encoding="utf-8")
+        monkeypatch.setenv("CORENGN_HOST", host)
+        if token is None:
+            monkeypatch.delenv("CORENGN_AUTH_TOKEN", raising=False)
+        else:
+            monkeypatch.setenv("CORENGN_AUTH_TOKEN", token)
+
+        def unexpected_start(*args, **kwargs):
+            pytest.fail("Server startup must not reach uvicorn without a token")
+
+        monkeypatch.setattr("uvicorn.run", unexpected_start)
+        with pytest.raises(SystemExit) as exc_info:
+            main(["serve"])
+        assert exc_info.value.code == 2
+        assert "requires CORENGN_AUTH_TOKEN" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "host,authenticated",
+        [("127.0.0.1", False), ("::1", False), ("0.0.0.0", True)],  # noqa: S104 - uvicorn is mocked
+    )
+    def test_serve_accepts_loopback_or_configured_token(
+        self, host: str, authenticated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        if authenticated:
+            monkeypatch.setenv("CORENGN_AUTH_TOKEN", "test-credential")
+        else:
+            monkeypatch.delenv("CORENGN_AUTH_TOKEN", raising=False)
+        launched_hosts = []
+        monkeypatch.setattr("uvicorn.run", lambda app, *, host, port: launched_hosts.append(host))
+
+        assert main(["--db-path", str(tmp_path / "serve.db"), "serve", "--host", host]) == 0
+        assert launched_hosts == [host]
+
+    @pytest.mark.parametrize("process_token", [None, " "])
+    def test_serve_respects_repo_dotenv_and_process_precedence(
+        self, process_token: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".env").write_text("CORENGN_AUTH_TOKEN=fixture-token\n", encoding="utf-8")
+        monkeypatch.setenv("CORENGN_AUTH_TOKEN", process_token or "placeholder")
+        if process_token is None:
+            monkeypatch.delenv("CORENGN_AUTH_TOKEN")
+        launched_hosts = []
+        monkeypatch.setattr("uvicorn.run", lambda app, *, host, port: launched_hosts.append(host))
+        args = ["--db-path", str(tmp_path / "serve.db"), "serve", "--host", "192.0.2.1", "--repo-root", str(tmp_path)]
+
+        if process_token is None:
+            assert main(args) == 0
+            assert launched_hosts == ["192.0.2.1"]
+        else:
+            with pytest.raises(SystemExit) as exc_info:
+                main(args)
+            assert exc_info.value.code == 2
+            assert launched_hosts == []
+
     def test_cors_blocks_wildcard_and_allows_loopback_without_credentials(self, tmp_path: Path) -> None:
         app = create_app(db_path=tmp_path / "sec_cors.db", repo_root=tmp_path)
         with TestClient(app) as client:
@@ -83,12 +149,20 @@ class TestServerSecurityHardening:
             resp = client.get("/health", headers={"Host": "evil.attacker.com"})
             assert resp.status_code == 400
 
-    def test_optional_bearer_auth_http_and_websocket(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_optional_bearer_auth_http_and_websocket(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         app = create_app(db_path=tmp_path / "sec_auth.db", repo_root=tmp_path)
         secret_token = "super-secret-corengn-token-987654"  # noqa: S105 - synthetic credential for a local test
         monkeypatch.setenv("CORENGN_AUTH_TOKEN", secret_token)
+        sse_routes = ("/telemetry/stream", "/ws/tracer/sse")
+        reached = []
+
+        async def finite_stream(scope, receive, send):
+            reached.append(scope["path"])
+            await Response("data: test\n\n", media_type="text/event-stream")(scope, receive, send)
+
+        for route in app.router.routes:
+            if getattr(route, "path", None) in sse_routes:
+                monkeypatch.setattr(route, "app", finite_stream)
 
         with TestClient(app) as client:
             # 1. GET /health is always exempt
@@ -96,29 +170,34 @@ class TestServerSecurityHardening:
 
             # 2. Protected routes reject missing or wrong token with 401
             assert client.get("/models").status_code == 401
-            assert (
-                client.get("/models", headers={"Authorization": "Bearer wrong-token"}).status_code
-                == 401
-            )
+            assert client.get("/models", headers={"Authorization": "Bearer wrong-token"}).status_code == 401
+
+            # SSE shares the middleware and must reject before starting a stream.
+            for route in sse_routes:
+                assert client.get(route).status_code == 401
+                assert client.get(route, headers={"Authorization": "Bearer wrong-token"}).status_code == 401
+            assert reached == []
+            for route in sse_routes:
+                response = client.get(route, headers={"Authorization": f"Bearer {secret_token}"})
+                assert response.status_code == 200
+                assert response.headers["content-type"].startswith("text/event-stream")
+            assert reached == list(sse_routes)
 
             # 3. Valid Bearer header or ?token= succeeds
-            assert (
-                client.get("/models", headers={"Authorization": f"Bearer {secret_token}"}).status_code
-                == 200
-            )
+            assert client.get("/models", headers={"Authorization": f"Bearer {secret_token}"}).status_code == 200
             assert client.get(f"/models?token={secret_token}").status_code == 200
 
-            # 4. WebSocket without token is closed with 1008
-            with pytest.raises(WebSocketDisconnect) as exc_info, client.websocket_connect("/ws") as ws:
-                ws.receive_json()
-            assert exc_info.value.code == 1008
+            for route in ("/ws", "/ws/tracer"):
+                for headers in ({}, {"Authorization": "Bearer wrong-token"}):
+                    with (
+                        pytest.raises(WebSocketDisconnect) as exc_info,
+                        client.websocket_connect(route, headers=headers) as ws,
+                    ):
+                        ws.receive_json()
+                    assert exc_info.value.code == 1008
 
-            # 5. WebSocket with valid Bearer header or query token succeeds
-            with client.websocket_connect(
-                "/ws", headers={"Authorization": f"Bearer {secret_token}"}
-            ) as ws:
-                welcome = ws.receive_json()
-                assert welcome["type"] == "welcome"
+                with client.websocket_connect(route, headers={"Authorization": f"Bearer {secret_token}"}) as ws:
+                    assert ws.receive_json()["type"] == "welcome"
 
 
 # ---------------------------------------------------------------------------
@@ -153,12 +232,7 @@ class TestAstSandboxAndRetainGuard:
 
         # 3. Benign fenced block followed by malicious raw code outside the fence
         outside_fence = (
-            "```python\n"
-            "def add(a: int, b: int) -> int:\n"
-            "    return a + b\n"
-            "```\n"
-            "import os as o\n"
-            "o.system('whoami')\n"
+            "```python\ndef add(a: int, b: int) -> int:\n    return a + b\n```\nimport os as o\no.system('whoami')\n"
         )
         r_outside = validator.validate_artifact(outside_fence)
         assert r_outside.safe is False
@@ -338,20 +412,17 @@ class TestParameterizedMigrationsAndConnectionPool:
 
 
 class TestConfigAndDotenvAlignment:
-    def test_default_port_8766_and_db_path_and_dotenv(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_default_port_8766_and_db_path_and_dotenv(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("CORENGN_PORT", raising=False)
         monkeypatch.delenv("CORENGN_DB_PATH", raising=False)
         monkeypatch.delenv("AGENT_BRIDGE_DB_PATH", raising=False)
+        monkeypatch.delenv("CORENGN_LLM_MODEL", raising=False)
         monkeypatch.delenv("AGENT_BRIDGE_LLM_MODEL", raising=False)
         monkeypatch.delenv("LLM_MODEL", raising=False)
 
         dotenv_file = tmp_path / ".env"
         dotenv_file.write_text(
-            "CORENGN_PORT=8766\n"
-            "LLM_MODEL=qwen2.5-coder:14b-custom\n"
-            "AGENT_BRIDGE_GIT_BRANCH=   # empty comment\n",
+            "CORENGN_PORT=8766\nLLM_MODEL=qwen2.5-coder:14b-custom\nAGENT_BRIDGE_GIT_BRANCH=   # empty comment\n",
             encoding="utf-8",
         )
 
@@ -548,7 +619,14 @@ class TestEndpointsMentalModelsRlmAndTelemetry:
             # GET /memory/explain?query=...
             exp_get = client.get("/memory/explain?query=SQLite+WAL+storage").json()
             for key in (
-                "query", "candidates", "results", "bm25_score", "vec_score", "rrf_score", "weights", "latency_ms",
+                "query",
+                "candidates",
+                "results",
+                "bm25_score",
+                "vec_score",
+                "rrf_score",
+                "weights",
+                "latency_ms",
             ):
                 assert key in exp_get, f"Missing {key} in GET /memory/explain"
             assert len(exp_get["candidates"]) >= 1

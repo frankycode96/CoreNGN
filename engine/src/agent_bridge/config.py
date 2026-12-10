@@ -55,12 +55,14 @@ def load_dotenv_file(dotenv_path: Path | str | None = None, *, override: bool = 
         break
 
 
+def load_repo_dotenv(repo_root: Path | str | None = None) -> None:
+    """Load the repository's dotenv file, falling back to the default search."""
+    candidate = Path(repo_root).expanduser().resolve() / ".env" if repo_root is not None else None
+    load_dotenv_file(candidate if candidate is not None and candidate.is_file() else None)
+
+
 def _default_db_path_from_env() -> Path:
-    raw = (
-        os.environ.get("CORENGN_DB_PATH")
-        or os.environ.get("AGENT_BRIDGE_DB_PATH")
-        or "~/.corengn/memory.db"
-    )
+    raw = os.environ.get("CORENGN_DB_PATH") or os.environ.get("AGENT_BRIDGE_DB_PATH") or "~/.corengn/memory.db"
     return Path(os.path.expanduser(raw)).resolve()
 
 
@@ -197,9 +199,11 @@ class BridgeConfig(BaseModel):
         description="Unified SQLite persistence file path (default: ~/.corengn/memory.db)",
     )
     repo_root: Path = Field(
-        default_factory=lambda: Path(
-            os.environ.get("AGENT_BRIDGE_REPO_ROOT") or os.environ.get("CORENGN_REPO_ROOT") or os.getcwd()
-        ).expanduser().resolve(),
+        default_factory=lambda: (
+            Path(os.environ.get("AGENT_BRIDGE_REPO_ROOT") or os.environ.get("CORENGN_REPO_ROOT") or os.getcwd())
+            .expanduser()
+            .resolve()
+        ),
         description="Repository root path for Repo Truth Hierarchy and Git scoping",
     )
     host: str = Field(
@@ -245,16 +249,11 @@ class BridgeConfig(BaseModel):
         """Construct configuration loaded from `.env` (if present) and environment variables."""
         if dotenv_path is not None:
             load_dotenv_file(dotenv_path)
-        elif repo_root is not None:
-            candidate_env = Path(os.path.expanduser(str(repo_root))).resolve() / ".env"
-            load_dotenv_file(candidate_env if candidate_env.is_file() else None)
         else:
-            load_dotenv_file()
+            load_repo_dotenv(repo_root)
 
         resolved_db = (
-            Path(os.path.expanduser(str(db_path))).resolve()
-            if db_path is not None
-            else _default_db_path_from_env()
+            Path(os.path.expanduser(str(db_path))).resolve() if db_path is not None else _default_db_path_from_env()
         )
         raw_repo = (
             repo_root
@@ -264,13 +263,15 @@ class BridgeConfig(BaseModel):
         resolved_repo = Path(os.path.expanduser(str(raw_repo))).resolve()
 
         llm_base_url = (
-            _optional_env("AGENT_BRIDGE_LLM_BASE_URL")
+            _optional_env("CORENGN_LLM_BASE_URL")
+            or _optional_env("AGENT_BRIDGE_LLM_BASE_URL")
             or _optional_env("LLM_BASE_URL")
             or _optional_env("CORENGN_LLM_URL")
             or "http://localhost:11434/v1"
         )
         llm_model = (
-            _optional_env("AGENT_BRIDGE_LLM_MODEL")
+            _optional_env("CORENGN_LLM_MODEL")
+            or _optional_env("AGENT_BRIDGE_LLM_MODEL")
             or _optional_env("LLM_MODEL")
             or "qwen2.5-coder:7b"
         )
