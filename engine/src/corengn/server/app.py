@@ -541,10 +541,20 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
                 content={
                     "safe": False,
                     "retained": False,
+                    "reason": resp.reason,
                     "violations": list(sb_verdict.get("violations") or []),
                     "safety_score": float(sb_verdict.get("safety_score", 0.0)),
                     "detail": "Unsafe code rejected by 5-layer AST sandbox validator.",
                     "system1_verdict": resp.system1_verdict,
+                },
+            )
+        if resp.reason == "incomplete_fact":
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "retained": False,
+                    "reason": resp.reason,
+                    "detail": "A value without ingestion text requires both category and key.",
                 },
             )
         return resp

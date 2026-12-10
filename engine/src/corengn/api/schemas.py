@@ -306,7 +306,19 @@ class MemoryRetainRequest(BaseModel):
 
 class MemoryRetainResponse(BaseModel):
     """Acknowledgement of a retain operation with System-1 verdict detail."""
+
     retained: bool
+    reason: (
+        Literal[
+            "sandbox_violation",
+            "incomplete_fact",
+            "empty_payload_after_strip",
+            "system1_discard",
+            "transient_ephemeral_filtered",
+            "empty_payload",
+        ]
+        | None
+    ) = None
     mental_model: MentalModelType
     tier: str = Field(description="Target storage tier ('declarative' | 'episodic').")
     record_id: int
@@ -318,7 +330,6 @@ class MemoryRetainResponse(BaseModel):
     fsm_node_id: FsmNodeId | None = None
     policy: RetainPolicy = Field(default=RetainPolicy.PERSISTENT)
     expires_at: datetime | None = None
-
 
 class RecalledItem(BaseModel):
     """A single recalled memory record mapped onto the mental-model taxonomy."""
@@ -353,17 +364,17 @@ class RecallResponse(BaseModel):
     truncated: bool = False
     latency_ms: float = 0.0
 
-
 class ModelInfo(BaseModel):
     """Descriptor for one mental model or System-1/System-2 runtime component."""
+
     name: str
     description: str = ""
     kind: Literal["mental-model", "system-1-runtime", "system-2-runtime"] = "mental-model"
     config: dict[str, Any] = Field(default_factory=dict)
 
-
 class ModelsResponse(BaseModel):
     """``GET /models`` payload: mental models + active runtime configuration."""
+
     mental_models: list[ModelInfo] = Field(default_factory=list)
     system1_runtime: dict[str, Any] = Field(default_factory=dict)
     system2_runtime: dict[str, Any] = Field(default_factory=dict)
@@ -371,6 +382,7 @@ class ModelsResponse(BaseModel):
 
 class TracerEvent(BaseModel):
     """One frame of the real-time tracer event bus (WebSocket / SSE)."""
+
     event_id: str
     seq: int = Field(ge=0)
     timestamp: datetime
@@ -388,8 +400,6 @@ class TracerEvent(BaseModel):
     node_name: str | None = None
     status: str = "ok"
     payload: dict[str, Any] = Field(default_factory=dict)
-
-
 # ---------------------------------------------------------------------------
 # Time-Travel / Pipeline & Curation request schemas (Phase A daemon endpoints)
 # ---------------------------------------------------------------------------
@@ -402,12 +412,13 @@ class TimeTravelInterceptRequest(BaseModel):
 
 class TimeTravelResumeRequest(BaseModel):
     """Resume a previously intercepted pipeline thread from the paused node."""
+
     thread_id: str = Field(..., min_length=1)
     action: Literal["resume", "abort"] = "resume"
 
-
 class PipelineRunRequest(BaseModel):
     """Execute one full 4-node LangGraph macro-FSM pass (``/pipeline/run``)."""
+
     task: str = Field(..., min_length=1)
     thread_id: str | None = None
     tags: list[str] = Field(default_factory=list)
@@ -425,17 +436,17 @@ class PipelineRunResponse(BaseModel):
     final_artifact: str | None = None
     audit_trail: list[dict[str, Any]] = Field(default_factory=list)
 
-
 class MemoryPinRequest(BaseModel):
     """Pin (or unpin) a declarative fact as immutable."""
+
     category: str = Field(..., min_length=1)
     key: str = Field(..., min_length=1)
     pinned: bool = True
     git_branch: str | None = None
 
-
 class MemoryForgetRequest(BaseModel):
     """Atomically purge a declarative fact or episodic artifact."""
+
     target: str = Field(..., min_length=1, description="'fact:<id>', 'ep:<id>', '<id>', or 'category:key'.")
     force: bool = False
 
@@ -453,6 +464,7 @@ class BranchMergeRequest(BaseModel):
     Used by ``POST /memory/branch/merge`` to merge validated facts and episodes
     from a feature branch into trunk (default: ``main``), respecting pinned rules.
     """
+
     source_branch: str = Field(..., min_length=1, description="Feature branch holding speculative memories.")
     target_branch: str = Field(default="main", min_length=1, description="Target branch (trunk) for promotion.")
     repo_identifier: str | None = Field(

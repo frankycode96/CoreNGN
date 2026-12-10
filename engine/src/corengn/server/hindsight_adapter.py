@@ -700,6 +700,7 @@ class CoreNGNServerContext:
             )
             return MemoryRetainResponse(
                 retained=False,
+                reason="sandbox_violation",
                 mental_model=mental_model,
                 tier="none",
                 record_id=0,
@@ -710,17 +711,22 @@ class CoreNGNServerContext:
                 retained_at=retained_at,
             )
 
-        # -- 4b. Early discard when nothing durable survived stripping -------
-        if not raw_text and request.value is None:
-            self.record_operation()
+        # -- 4b. Handle empty text and incomplete explicit facts -------
+        incomplete_fact = request.value is not None and not (
+            (request.category or "").strip() and (request.key or "").strip()
+        )
+        if not (cleaned_text or raw_text) and (request.value is None or incomplete_fact):
+            reason = "incomplete_fact" if incomplete_fact else "empty_payload_after_strip"
+            self.record_operation(is_error=incomplete_fact)
             self.bus.publish_sync(
                 event_type="memory_transaction",
                 thread_id=f"retain:{uuid.uuid4().hex[:8]}",
-                status="discarded",
-                payload={"action": "retain", "reason": "empty_payload_after_strip"},
+                status="rejected" if incomplete_fact else "discarded",
+                payload={"action": "retain", "reason": reason},
             )
             return MemoryRetainResponse(
                 retained=False,
+                reason=reason,
                 mental_model=mental_model,
                 tier="none",
                 record_id=0,
@@ -742,6 +748,7 @@ class CoreNGNServerContext:
             )
             return MemoryRetainResponse(
                 retained=False,
+                reason="system1_discard",
                 mental_model=mental_model,
                 tier="none",
                 record_id=0,
@@ -753,7 +760,8 @@ class CoreNGNServerContext:
             )
 
         if (
-            not (request.category and request.key) and not request.pinned
+            not (request.category and request.key)
+            and not request.pinned
             and is_transient_payload(cleaned_text or raw_text)
         ):
             self.record_operation()
@@ -765,6 +773,7 @@ class CoreNGNServerContext:
             )
             return MemoryRetainResponse(
                 retained=False,
+                reason="transient_ephemeral_filtered",
                 mental_model=mental_model,
                 tier="none",
                 record_id=0,
@@ -806,6 +815,7 @@ class CoreNGNServerContext:
                 )
                 return MemoryRetainResponse(
                     retained=False,
+                    reason="empty_payload",
                     mental_model=mental_model,
                     tier="none",
                     record_id=0,

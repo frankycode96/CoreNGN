@@ -101,6 +101,14 @@ curl -s http://127.0.0.1:8765/models | python3 -m json.tool
 curl -s http://127.0.0.1:8765/memory/branches | python3 -m json.tool
 ```
 
+**Sending UTF-8 JSON from Windows:** Save the request body as a UTF-8 file (without a BOM), then send its bytes directly. In PowerShell, invoke `curl.exe` to avoid aliasing:
+
+```powershell
+curl.exe http://127.0.0.1:8765/retain -H "Content-Type: application/json" --data-binary "@retain.json"
+```
+
+A content-type header does not convert an already misencoded body. For programmatic clients, serialize JSON directly as UTF-8. Check `retained: true` before treating a successful HTTP response as confirmation of persistence.
+
 ## 4. Mental Models & branch isolation
 
 The daemon maps the three mental models onto CoreNGN declarative tiers:
