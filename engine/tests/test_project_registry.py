@@ -94,22 +94,45 @@ def test_index_import_move_and_delete(registry):
     assert resolve(client, first['id'])['project']['root'] == str(new)
 
 
-def test_unsafe_paths_and_move_conflict(registry, tmp_path):
+def symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, 'winerror', None) == 1314:
+            pytest.skip('Creating a directory symlink requires Windows privilege (WinError 1314)')
+        raise
+
+
+def test_unsafe_paths_and_move_conflict(registry):
     client, roots = registry
     a, b = roots / 'a', roots / 'b'
     a.mkdir()
     b.mkdir()
-    outside = tmp_path / 'outside'
-    outside.mkdir()
-    link = roots / 'link'
-    link.symlink_to(outside, target_is_directory=True)
-    for value, code in [('a', 400), (str(a / '..' / 'b'), 400), (str(link), 403)]:
-        assert client.post('/projects', json={'name': 'demo', 'root': value}).status_code == code
+    for value in ('a', str(a / '..' / 'b')):
+        assert client.post('/projects', json={'name': 'demo', 'root': value}).status_code == 400
     first = register(client, a)
     register(client, b)
     assert client.patch(f"/projects/{first['id']}/root", json={'root': str(b)}).status_code == 409
+
+
+def test_rejects_symlink_outside_allowed_roots(registry, tmp_path):
+    client, roots = registry
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    link = roots / 'link'
+    symlink_or_skip(link, outside)
+    assert client.post('/projects', json={'name': 'demo', 'root': str(link)}).status_code == 403
+
+
+def test_registered_root_replaced_by_symlink_is_unavailable(registry):
+    client, roots = registry
+    a, b = roots / 'a', roots / 'b'
+    a.mkdir()
+    b.mkdir()
+    first = register(client, a)
+    register(client, b)
     a.rmdir()
-    a.symlink_to(b, target_is_directory=True)
+    symlink_or_skip(a, b)
     assert resolve(client, first['id'])['status'] == 'unavailable'
 
 

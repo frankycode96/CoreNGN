@@ -15,10 +15,10 @@ SQLite WAL database and verifies the full operational contract against it:
    between macro-FSM nodes; ``POST /pipeline/resume`` releases it (human-in-the-loop).
 4. Zero VRAM invariant — ``GET /health`` reports ``vram_bytes_used == 0`` and the
    host GPU state (sysfs/ROCm or process memory) confirms no VRAM allocation.
-5. Clean shutdown — SIGTERM stops the daemon gracefully; the SQLite WAL database
+5. Process teardown stops the daemon; the SQLite WAL database
    passes ``PRAGMA integrity_check`` with zero corruption.
 
-Run:  .venv/bin/python -m pytest engine/tests/test_phase_e_e2e_integration.py
+Run:  python -m pytest engine/tests/test_phase_e_e2e_integration.py
 """
 
 from __future__ import annotations
@@ -26,19 +26,19 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 
 # The 4-node macro-FSM in execution order (live node_transition assertions).
 MACRO_FSM_NODES = [
@@ -204,7 +204,7 @@ def daemon(tmp_path_factory: pytest.TempPathFactory):
 
     The database lives in a module-scoped temp dir (isolated SQLite WAL store);
     the repo root is a sibling temp dir so Git-branch scoping sees a clean tree.
-    Teardown sends SIGTERM and asserts a graceful exit.
+    Teardown stops and reaps the process, including after a failed startup.
     """
     workdir = tmp_path_factory.mktemp("phase_e_daemon")
     db_path = workdir / "memory.db"
@@ -213,47 +213,54 @@ def daemon(tmp_path_factory: pytest.TempPathFactory):
 
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, PYTHONPATH=str(REPO_ROOT / "engine" / "src"))
-
-    proc = subprocess.Popen(  # noqa: S603 - fixed venv interpreter and fixture paths
-        [
-            str(VENV_PYTHON),
-            "-m",
-            "corengn.cli",
-            "--db-path",
-            str(db_path),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--repo-root",
-            str(repo_root),
-        ],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-
-    # Startup barrier: wait for a healthy /health response.
-    health = _wait_for_health(base_url)
-    assert health["status"] == "ok"
-
-    yield {
-        "base_url": base_url,
-        "port": port,
-        "db_path": db_path,
-        "repo_root": repo_root,
-        "proc": proc,
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith(("CORENGN_", "AGENT_BRIDGE_", "LLM_"))
     }
-
-    # Clean shutdown: SIGTERM → graceful uvicorn exit.
-    proc.send_signal(signal.SIGTERM)
-    try:
-        proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(timeout=10)
+    env["PYTHONPATH"] = str(REPO_ROOT / "engine" / "src")
+    # Keep the daemon configuration independent of the checkout's .env.
+    (repo_root / ".env").touch()
+    log_path = workdir / "daemon.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(  # noqa: S603 - installed interpreter and fixture paths
+            [
+                sys.executable,
+                "-m",
+                "corengn.cli",
+                "--db-path",
+                str(db_path),
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--repo-root",
+                str(repo_root),
+            ],
+            cwd=workdir,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            health = _wait_for_health(base_url)
+            assert health["status"] == "ok"
+            yield {
+                "base_url": base_url,
+                "port": port,
+                "db_path": db_path,
+                "repo_root": repo_root,
+                "proc": proc,
+            }
+        finally:
+            if proc.poll() is None:
+                # POSIX uses SIGTERM; Windows terminates without a graceful-shutdown guarantee.
+                proc.terminate()
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
 
 
 # ---------------------------------------------------------------------------
@@ -289,14 +296,8 @@ class TestHealthAndZeroVram:
 
         # Process-memory sanity: the daemon's RSS is bounded and finite — a GPU
         # allocation would show up as device memory, not process memory.
-        pid = daemon["proc"].pid
-        with open(f"/proc/{pid}/status") as fh:
-            rss_kb = None
-            for line in fh:
-                if line.startswith("VmRSS:"):
-                    rss_kb = int(line.split()[1])
-                    break
-        assert rss_kb is not None and 0 < rss_kb < 4 * 1024 * 1024
+        rss = psutil.Process(daemon["proc"].pid).memory_info().rss
+        assert 0 < rss < 4 * 1024**3
 
 
 # ---------------------------------------------------------------------------
@@ -579,10 +580,5 @@ class TestShutdownAndWalIntegrity:
         assert str(journal_mode).lower() == "wal"
         assert integrity == "ok", f"WAL corruption detected: {integrity}"
 
-    def test_daemon_shuts_down_cleanly(self, daemon):
-        """SIGTERM produces a graceful exit (uvicorn shutdown sequence)."""
-        proc = daemon["proc"]
-        # The module fixture teardown performs the actual SIGTERM; here we assert
-        # the process is still alive before that point and record its pid for the
-        # post-teardown check performed by the harness caller.
-        assert proc.poll() is None, "daemon exited unexpectedly before shutdown test"
+    def test_daemon_remains_running_until_fixture_teardown(self, daemon):
+        assert daemon["proc"].poll() is None, "daemon exited unexpectedly before fixture teardown"

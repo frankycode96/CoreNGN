@@ -13,6 +13,7 @@ from __future__ import annotations
 import statistics
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import psutil
@@ -132,15 +133,17 @@ class BenchmarkRunner:
         )
 
     def profile_footprint_and_throughput(
-        self, synthetic_iterations: int = 100,
+        self,
+        synthetic_iterations: int = 100,
     ) -> tuple[FootprintTelemetry, ThroughputMetrics]:
         """Run `synthetic_iterations` consecutive memory writes + hybrid searches and profile TTFT/throughput."""
         n_runs = max(1, int(synthetic_iterations))
 
-        with tempfile.TemporaryDirectory(prefix="agent_bridge_bench_") as tmp_dir:
+        with tempfile.TemporaryDirectory(prefix="agent_bridge_bench_") as tmp_dir, ExitStack() as cleanup:
             bench_db = Path(tmp_dir) / "bench_memory.db"
             cfg = BridgeConfig(db_path=bench_db, repo_root=self.config.repo_root)
             engine = LocalMemoryEngine(config=cfg, git_branch="main", repo_identifier="git:benchmark:local")
+            cleanup.callback(engine.close)
             engine.initialize()
 
             decl = DeclarativeMemoryStore(engine)

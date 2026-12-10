@@ -170,7 +170,7 @@ def test_rlm_workspace_toolkit_peek_search_chunk(tmp_path: Path) -> None:
     # 2. Regex search across workspace
     hits = rlm.search(r"def func_25\(", max_matches=5)
     assert len(hits) == 1
-    assert hits[0].rel_path == "src/sample_module.py"
+    assert Path(hits[0].rel_path) == Path("src/sample_module.py")
     assert "def func_25" in hits[0].line_text
 
     # 3. Deterministic chunking

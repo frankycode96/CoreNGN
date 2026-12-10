@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from agent_bridge.benchmark import runner as benchmark_module
+
 from agent_bridge.benchmark.runner import BenchmarkRunner
 from agent_bridge.cli import main as cli_main
 from agent_bridge.config import BridgeConfig
@@ -56,3 +60,36 @@ def test_cli_benchmark_and_doctor_commands(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+@pytest.mark.parametrize("fail_during_benchmark", [False, True])
+def test_benchmark_closes_database_before_temp_cleanup(tmp_path, monkeypatch, fail_during_benchmark):
+    events = []
+    engine_type = benchmark_module.LocalMemoryEngine
+    temp_type = benchmark_module.tempfile.TemporaryDirectory
+
+    class TrackedEngine(engine_type):
+        def close(self):
+            super().close()
+            events.append("closed")
+
+    class TrackedTempDirectory(temp_type):
+        def __exit__(self, *args):
+            events.append("cleanup")
+            return super().__exit__(*args)
+
+    monkeypatch.setattr(benchmark_module, "LocalMemoryEngine", TrackedEngine)
+    monkeypatch.setattr(benchmark_module.tempfile, "TemporaryDirectory", TrackedTempDirectory)
+    runner = BenchmarkRunner(config=BridgeConfig(db_path=tmp_path / "unused.db", repo_root=tmp_path))
+
+    if fail_during_benchmark:
+        def fail_upsert(*args, **kwargs):
+            raise RuntimeError("benchmark write failed")
+
+        monkeypatch.setattr(benchmark_module.DeclarativeMemoryStore, "upsert_fact", fail_upsert)
+        with pytest.raises(RuntimeError, match="benchmark write failed"):
+            runner.profile_footprint_and_throughput(synthetic_iterations=1)
+    else:
+        runner.profile_footprint_and_throughput(synthetic_iterations=1)
+
+    assert events == ["closed", "cleanup"]

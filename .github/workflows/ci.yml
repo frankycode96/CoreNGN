@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   python-engine:
-    name: Python Engine (pytest)
-    runs-on: ubuntu-latest
+    name: Python Engine (pytest, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,18 +29,15 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m venv .venv
-          source .venv/bin/activate
           python -m pip install --upgrade pip
-          pip install -e ./packages/corengn-kernel \
-            -e './packages/ngn-graph[code]'
-          pip install -e ".[dev]" || pip install -e . \
-            pytest httpx fastapi uvicorn pydantic numpy
+          python -m pip install -e ./packages/corengn-kernel
+          python -m pip install -e "./packages/ngn-graph[code]"
+          python -m pip install -e ".[dev]" "websockets>=12,<16"
 
       - name: Run pytest
         env:
           PYTHONPATH: engine/src
-        run: .venv/bin/python -m pytest engine/tests -q
+        run: python -m pytest engine/tests -q -ra
 
   windows-snippet-smoke:
     name: Python snippet smoke (Windows)
