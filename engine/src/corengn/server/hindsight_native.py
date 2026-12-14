@@ -38,6 +38,7 @@ from corengn.api.schemas import (
     MemoryRetainRequest,
     MentalModelType,
 )
+from corengn.safety.sensitive import REASON_KEY_AMBIGUOUS, REASON_SENSITIVE
 from corengn.server.hindsight_adapter import (
     RECALL_TOKEN_CEILING,
     CoreNGNServerContext,
@@ -54,9 +55,7 @@ router = APIRouter(prefix="/v1/default/banks", tags=["hindsight-native"])
 def _migrate_legacy_bank(conn: sqlite3.Connection) -> None:
     """Move legacy facts, documents and bank metadata to the global scope once."""
     conn.execute("CREATE TABLE IF NOT EXISTS hindsight_migrations (name TEXT PRIMARY KEY)")
-    marker = conn.execute(
-        "INSERT OR IGNORE INTO hindsight_migrations (name) VALUES ('global-bank-scope')"
-    )
+    marker = conn.execute("INSERT OR IGNORE INTO hindsight_migrations (name) VALUES ('global-bank-scope')")
     if not marker.rowcount:
         return
 
@@ -64,7 +63,9 @@ def _migrate_legacy_bank(conn: sqlite3.Connection) -> None:
     legacy_bank = "omp"
     for table, scope, key, partition in (
         (
-            "declarative_facts", "repo_identifier", "key",
+            "declarative_facts",
+            "repo_identifier",
+            "key",
             "AND target.git_branch = source.git_branch AND target.category = source.category",
         ),
         ("hindsight_documents", "bank_id", "id", ""),
@@ -719,6 +720,43 @@ def _memory_target(request: Request, bank_id: str, body: dict) -> tuple[str, str
     return project["memory_scope"], branch.strip(), project
 
 
+def _sensitive_retain_record(reason: str | None, categories: list[str] | tuple[str, ...]) -> dict[str, Any]:
+    return {"retained": False, "reason": reason or REASON_SENSITIVE, "categories": list(categories)}
+
+
+def _upsert_retained_document(
+    ctx: CoreNGNServerContext,
+    doc_id: Any,
+    memory_scope: str,
+    tags: list[Any],
+    content: str,
+    metadata: Any,
+    now_iso: str,
+) -> None:
+    with ctx.engine.connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO hindsight_documents
+                (id, bank_id, tags_json, content, metadata_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(bank_id, id) DO UPDATE SET
+                tags_json = excluded.tags_json,
+                content = excluded.content,
+                metadata_json = excluded.metadata_json,
+                updated_at = excluded.updated_at;
+            """,
+            (
+                str(doc_id),
+                memory_scope,
+                json.dumps(tags),
+                content,
+                json.dumps(metadata) if isinstance(metadata, dict) else "{}",
+                now_iso,
+                now_iso,
+            ),
+        )
+
+
 @router.post("/{bank_id}/memories", status_code=status.HTTP_200_OK)
 async def retain_memories(
     bank_id: str,
@@ -732,7 +770,28 @@ async def retain_memories(
         body = {}
     if not isinstance(body, dict):
         body = {}
+    sensitive = ctx.sensitive
+    if sensitive.enabled:
+        for identity in (bank_id, body.get("git_branch")):
+            verdict = sensitive.sanitize(identity, identity=True)
+            if verdict.rejected:
+                return {
+                    "ok": False,
+                    "status": "rejected",
+                    "retained_count": 0,
+                    "items": [_sensitive_retain_record(verdict.reason, verdict.categories)],
+                }
     memory_scope, branch, project = _memory_target(request, bank_id, body)
+    if sensitive.enabled:
+        for identity in (memory_scope, branch):
+            verdict = sensitive.sanitize(identity, identity=True)
+            if verdict.rejected:
+                return {
+                    "ok": False,
+                    "status": "rejected",
+                    "retained_count": 0,
+                    "items": [_sensitive_retain_record(verdict.reason, verdict.categories)],
+                }
 
     items_raw = body.get("items")
     if items_raw is None:
@@ -774,30 +833,22 @@ async def retain_memories(
         if not content:
             continue
 
-        # If document_id is provided, track in hindsight_documents
-        if doc_id:
-            with ctx.engine.connection() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO hindsight_documents
-                        (id, bank_id, tags_json, content, metadata_json, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(bank_id, id) DO UPDATE SET
-                        tags_json = excluded.tags_json,
-                        content = excluded.content,
-                        metadata_json = excluded.metadata_json,
-                        updated_at = excluded.updated_at;
-                    """,
-                    (
-                        str(doc_id),
-                        memory_scope,
-                        json.dumps(item_tags),
-                        content,
-                        json.dumps(metadata) if isinstance(metadata, dict) else "{}",
-                        now_iso,
-                        now_iso,
-                    ),
-                )
+        if sensitive.enabled:
+            fields = (
+                (str(doc_id) if doc_id else None, True),
+                (content, False),
+                (item_tags, False),
+                (metadata, False),
+            )
+            results = [sensitive.sanitize(value, identity=identity) for value, identity in fields]
+            rejected = next((result for result in results if result.rejected), None)
+            if rejected is not None:
+                retained_records.append(_sensitive_retain_record(rejected.reason, rejected.categories))
+                continue
+            _, content, item_tags, metadata = (result.value for result in results)
+        elif doc_id:
+            # Preserve the legacy write order when the filter is off.
+            _upsert_retained_document(ctx, doc_id, memory_scope, item_tags, content, metadata, now_iso)
 
         # Ingest into CoreNGN via ctx.retain
         try:
@@ -820,29 +871,49 @@ async def retain_memories(
                 exact_graph_scope=project is not None,
                 graph_scope=project["graph_scope"] if project is not None else None,
             )
-            retained_records.append(
-                {
-                    "retained": resp.retained,
-                    "record_id": resp.record_id,
-                    "tier": resp.tier,
-                    "mental_model": resp.mental_model.value,
-                    "document_id": doc_id,
-                }
-            )
         except Exception:
             retained_records.append(
                 {
                     "retained": False,
                     "error": "retention_failed",
-                    "document_id": doc_id,
+                    **({"document_id": doc_id} if not sensitive.enabled else {}),
                 }
             )
+            continue
+        if resp.reason in (REASON_SENSITIVE, REASON_KEY_AMBIGUOUS):
+            retained_records.append(_sensitive_retain_record(resp.reason, resp.categories or []))
+            continue
+        record = {
+            "retained": resp.retained,
+            "record_id": resp.record_id,
+            "tier": resp.tier,
+            "mental_model": resp.mental_model.value,
+            "document_id": doc_id,
+        }
+        if doc_id and sensitive.enabled:
+            try:
+                _upsert_retained_document(ctx, doc_id, memory_scope, item_tags, content, metadata, now_iso)
+            except Exception:
+                record.pop("document_id")
+                record["document_error"] = "document_write_failed"
+        retained_records.append(record)
 
+    count = len(retained_records)
+    batch_ok, batch_status = True, "retained"
+    if sensitive.enabled:
+        count = sum(item["retained"] is True for item in retained_records)
+        batch_ok = bool(count)
+        if not retained_records:
+            batch_status = "empty"
+        elif not count:
+            batch_status = "rejected"
+        elif count < len(retained_records) or any("document_error" in item for item in retained_records):
+            batch_status = "partial"
     return {
-        "ok": True,
-        "status": "retained",
-        "bank_id": bank_id,
-        "retained_count": len(retained_records),
+        "ok": batch_ok,
+        "status": batch_status,
+        **({"bank_id": bank_id} if not any("categories" in item for item in retained_records) else {}),
+        "retained_count": count,
         "items": retained_records,
     }
 
@@ -888,9 +959,7 @@ async def recall_memories(
 
     raw_icc = body.get("include_code_context", False)
     include_code_context = (
-        raw_icc
-        if isinstance(raw_icc, bool)
-        else str(raw_icc).strip().lower() in {"1", "true", "yes"}
+        raw_icc if isinstance(raw_icc, bool) else str(raw_icc).strip().lower() in {"1", "true", "yes"}
     )
     repo_hint = str(body.get("repo_identifier") or body.get("repo_hint") or "").strip() or None
 
@@ -908,7 +977,9 @@ async def recall_memories(
     )
 
     if (
-        project is None and not resp.items and not resp.context_payload
+        project is None
+        and not resp.items
+        and not resp.context_payload
         and bank_id != ctx.engine.git_context.repo_identifier
     ):
         resp_fallback = ctx.recall(
@@ -1152,7 +1223,13 @@ async def update_document(
     request: Request,
     ctx: CoreNGNServerContext = Depends(get_ctx),
 ) -> dict[str, Any]:
-    """Update document tags / metadata."""
+    """Update document tags, filtering new input before any database write."""
+    sensitive = ctx.sensitive
+    if sensitive.enabled:
+        for identity in (bank_id, doc_id):
+            verdict = sensitive.sanitize(identity, identity=True)
+            if verdict.rejected:
+                raise HTTPException(422, _sensitive_retain_record(verdict.reason, verdict.categories))
     try:
         body = await request.json()
     except Exception:
@@ -1161,9 +1238,18 @@ async def update_document(
         body = {}
 
     tags = body.get("tags")
+    if sensitive.enabled and isinstance(tags, list):
+        verdict = sensitive.sanitize(tags)
+        if verdict.rejected:
+            raise HTTPException(422, _sensitive_retain_record(verdict.reason, verdict.categories))
+        tags = verdict.value
     now_iso = datetime.now(timezone.utc).isoformat()
     project = _project_for_bank(request, bank_id)
     scope = project["memory_scope"] if project is not None else bank_id
+    if sensitive.enabled and project is not None:
+        verdict = sensitive.sanitize(scope, identity=True)
+        if verdict.rejected:
+            raise HTTPException(422, _sensitive_retain_record(verdict.reason, verdict.categories))
     with ctx.engine.connection() as conn:
         row = conn.execute(
             "SELECT id, tags_json FROM hindsight_documents WHERE bank_id = ? AND id = ?;",
