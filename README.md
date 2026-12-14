@@ -112,6 +112,8 @@ CoreNGN indexes your repositories into an AST-level knowledge graph (via the ven
 
 The desktop client exposes the same surface through the **Graph Explorer**: folder picker, index status, node/edge browsing, project registration, and one-click graph delete / purge-all.
 
+To enable indexing, project registration, and project relocation, set `CORENGN_GRAPH_ROOTS` in the **daemon's** environment and restart it. Use absolute local directory paths, separated by `:` on Linux/macOS or `;` on Windows. The Pi integration reads the daemon's allowlist for automatic indexing. An unset, blank, or separator-only value allows no roots: root validation returns HTTP `403` and existing registry entries remain listed but unavailable. Health, ordinary memory endpoints, and direct reads of already indexed graph scopes still work.
+
 ---
 
 ## 🚀 Get Started in 60 Seconds
@@ -295,7 +297,58 @@ memory:
     - project-decisions
 ```
 
-Every `POST /retain` carries a System-1 gatekeeper verdict; every `GET /recall` honours the strict `< 300 token` ceiling enforced by the response model.
+`POST /retain` reports a System-1 verdict when the request reaches that stage; `GET /recall` honours the strict `< 300 token` ceiling enforced by the response model.
+
+### Sensitive-data filter
+
+Set `CORENGN_SENSITIVE_FILTER` in the daemon's environment before starting it:
+
+| Mode | Behavior |
+| --- | --- |
+| `off` (default) | Does not inspect or change writes. |
+| `reject` | Rejects an ingestion item if a configured pattern matches. Prefer this mode if memory inputs may contain personal data. |
+| `redact` | Replaces matches in content with `[REDACTED:<pattern name>]` before persistence. Sensitive routing identities (such as a bank ID, document ID, fact key, or branch) are still rejected, not renamed. An ambiguous redaction that would merge distinct mapping keys also rejects the item. |
+
+The filter covers `/retain`, `/memory/retain`, and native `POST /v1/default/banks/{bank}/memories`, including document writes. Sensitive-data rejections report a reason and pattern names, not the matched data.
+
+- When enabled, built-in patterns check common formatted identifiers and secrets such as email addresses, credential assignments, private keys, and long opaque tokens. Long tokens can also match legitimate hashes or IDs.
+- `CORENGN_SENSITIVE_PACKS` accepts a comma-separated list of opt-in packs: `iban` (IBAN), `it` (Italian fiscal code), and `us-ssn` (US Social Security number). For example: `iban,us-ssn`.
+- `CORENGN_SENSITIVE_PATTERNS_FILE` points to a UTF-8 JSON file containing entries of the form `[{"name": "internal ID", "regex": "..."}]`. A matching name replaces the built-in pattern. Use only a trusted, operator-controlled file: expensive regular expressions can slow ingestion, and names appear in responses or replacement markers. Do not put secret values in pattern names. Invalid mode, pack, or patterns configuration fails at startup.
+
+This is an **ingestion-only** safeguard. It does not scan or clean up existing SQLite rows or filter recall output. Regular expressions miss unformatted personal data such as names, addresses, or clinical narrative; the filter does not make storing personal data safe. Do not put secrets in URL paths: HTTP server and reverse proxy access logs can record the path (including bank IDs) independently of the filter.
+
+---
+
+## Optional MCP stdio adapter
+
+Clients that support MCP over stdio can launch the bridge without replacing the Hindsight API. Start the CoreNGN daemon separately. The bridge uses Python's standard library and MCP `2025-06-18`. Example client configuration (omit `CORENGN_TOKEN_FILE` if the daemon does not require authentication):
+
+```json
+{
+  "mcpServers": {
+    "corengn": {
+      "command": "python3",
+      "args": ["/path/to/CoreNGN/adapters/mcp/corengn_mcp.py"],
+      "env": {
+        "CORENGN_URL": "http://127.0.0.1:8766",
+        "CORENGN_TOKEN_FILE": "/path/to/private-data/token"
+      }
+    }
+  }
+}
+```
+
+The URL must be a literal IPv4 or IPv6 loopback HTTP origin. Put only the bearer token in the private regular file, not in the command line or MCP client configuration. The bridge does not use HTTP proxies or follow redirects.
+
+| Tool | Behavior |
+| --- | --- |
+| `corengn_recall` | Recall by `query`, with a maximum budget of 299 tokens. |
+| `corengn_retain` | Store `text`; with a `key`, also sends `value=text` so the daemon stores a fact (`general` if no `category` is supplied). Sensitive-data filtering remains the daemon's responsibility. |
+| `corengn_code_search` | Search by `query`; pass `repo` to target one scope. Otherwise searches at most four indexed scopes and returns at most 20 nodes. |
+| `corengn_code_impact` | Inspect an indexed `node`; accepts `repo` or infers it from a scoped node ID. |
+| `corengn_code_status` | List indexed repository status, capped at 20 repositories. |
+
+Large results return a bounded preview marked as truncated. There is no general HTTP, shell, or indexing tool.
 
 ---
 
@@ -323,6 +376,16 @@ Supporting untrusted snippets would require a separately reviewed isolation desi
 ## CPU Persistence and Retrieval
 
 CoreNGN uses CPU vectors and SQLite FTS5 for local persistence and retrieval. A connected model runtime may use GPU memory independently. The `vram_bytes_used` field in `GET /health` is a fixed status value, not a GPU memory measurement.
+
+### Private daemon storage
+
+Use one private local data directory, outside Git and cloud-synced folders. Restrict access to the daemon account (for example, POSIX mode `0700` or an owner-only Windows ACL). Keep `memory.db`, `graph.db`, graph cache and HTML exports, backups, and any token file within that directory. Set `CORENGN_DB_PATH` and `CORENGN_GRAPH_DB` explicitly in the daemon's environment; optionally set `CORENGN_GRAPH_CACHE_DIR` and `CORENGN_GRAPH_HTML_DIR` to private subdirectories. Keep source roots separate from this data directory.
+
+At startup the daemon logs the effective memory, graph, cache, and HTML locations. POSIX warnings are advisory checks of group/other mode bits on those directories; they do not enforce permissions or inspect file modes, ancestor directories, or ACLs. Windows ACLs are not evaluated. Verify permissions independently before processing sensitive data.
+
+The SQLite databases are **not encrypted at rest**. Use full-disk encryption and protect any backups with the same access restrictions. Before bulk writes or rewrites, make a consistent backup with SQLite's online backup API (or the `sqlite3` shell's `.backup` command); do not copy only a live database file while WAL is active.
+
+For unattended incremental graph refresh, see the [manual scheduling recipes for Windows, Linux, and macOS](adapters/refresh/README.md#schedule-a-daily-refresh).
 
 ---
 
