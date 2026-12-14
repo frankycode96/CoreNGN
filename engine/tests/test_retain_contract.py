@@ -19,8 +19,11 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.parametrize("route", ["/retain", "/memory/retain"])
 @pytest.mark.parametrize(
     "fields",
-    [{"key": "example", "value": "userò UTF-8"}, {"category": "conventions", "value": False},
-     {"category": " ", "key": "example", "value": 0}],
+    [
+        {"key": " ", "value": "userò UTF-8"},
+        {"category": "conventions", "value": False},
+        {"category": " ", "key": "example", "value": 0},
+    ],
 )
 def test_incomplete_fact_is_rejected_without_persistence(client, route, fields):
     response = client.post(route, json={"mental_model": "project-conventions", **fields})
@@ -44,6 +47,21 @@ def test_explicit_fact_round_trips_json_value(client, value):
     assert facts[0]["key"] == "example"
     assert type(facts[0]["value"]) is type(value)
     assert facts[0]["value"] == value
+
+
+@pytest.mark.parametrize("route", ["/retain", "/memory/retain"])
+@pytest.mark.parametrize("value", ["ok", False, 0, {"città": "Forlì"}])
+def test_omitted_category_defaults_to_general(client, route, value):
+    response = client.post(route, json={"key": "example", "value": value})
+    assert response.status_code == 200
+    assert response.json()["retained"] is True
+    assert response.json()["tier"] == "declarative"
+    facts = client.get("/memory/facts", params={"category": "general"}).json()
+    assert len(facts) == 1
+    assert facts[0]["key"] == "example"
+    assert type(facts[0]["value"]) is type(value)
+    assert facts[0]["value"] == value
+    assert client.get("/memory/facts", params={"category": "conventions"}).json() == []
 
 
 def test_empty_ingestion_is_an_intentional_discard(client):

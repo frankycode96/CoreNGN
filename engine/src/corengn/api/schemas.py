@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 # Enums
 # ---------------------------------------------------------------------------
 
+
 class HealthStatus(str, enum.Enum):
     OK = "ok"
     DEGRADED = "degraded"
@@ -34,8 +35,10 @@ class RetainPolicy(str, enum.Enum):
 # FSM nodes
 # ---------------------------------------------------------------------------
 
+
 class FsmNodeId(BaseModel):
     """Unique identifier for a node within an FSM graph."""
+
     machine: str = Field(..., description="Name of the finite-state machine.")
     state: str = Field(..., description="State name within the machine.")
     revision: int = Field(default=0, ge=0, description="Schema revision of this node definition.")
@@ -47,6 +50,7 @@ class FsmNodeId(BaseModel):
 
 class FsmTransition(BaseModel):
     """A single outgoing transition from an FSM state."""
+
     event: str = Field(..., min_length=1, description="Event name that triggers the transition.")
     target_state: str = Field(..., min_length=1, description="State reached on this transition.")
     guard: str | None = Field(None, description="Optional guard expression evaluated before firing.")
@@ -54,6 +58,7 @@ class FsmTransition(BaseModel):
 
 class FsmNode(BaseModel):
     """Definition of a single FSM state node (machine + state pair)."""
+
     machine: str = Field(..., min_length=1)
     state: str = Field(..., min_length=1)
     revision: int = Field(default=0, ge=0)
@@ -69,8 +74,10 @@ class FsmNode(BaseModel):
 # Hindsight Recall (/recall)
 # ---------------------------------------------------------------------------
 
+
 class HindsightRecallRequest(BaseModel):
     """Request to recall historical FSM state snapshots."""
+
     fsm_node_id: FsmNodeId = Field(..., description="Target node to recall from.")
     since: datetime | None = Field(None, description="Lower-bound timestamp (inclusive).")
     until: datetime | None = Field(None, description="Upper-bound timestamp (exclusive).")
@@ -80,6 +87,7 @@ class HindsightRecallRequest(BaseModel):
 
 class HindsightSnapshot(BaseModel):
     """A single recalled state snapshot."""
+
     timestamp: datetime
     fsm_node_id: FsmNodeId
     context: dict[str, Any] = Field(default_factory=dict)
@@ -89,6 +97,7 @@ class HindsightSnapshot(BaseModel):
 
 class HindsightRecallResponse(BaseModel):
     """Response containing recalled snapshots."""
+
     fsm_node_id: FsmNodeId
     count: int
     snapshots: list[HindsightSnapshot]
@@ -99,8 +108,10 @@ class HindsightRecallResponse(BaseModel):
 # Retain (/retain)
 # ---------------------------------------------------------------------------
 
+
 class RetainRequest(BaseModel):
     """Request to retain (persist) a set of FSM state artifacts."""
+
     fsm_node_id: FsmNodeId
     policy: RetainPolicy = Field(default=RetainPolicy.SESSION)
     ttl_seconds: int | None = Field(None, ge=1, description="Optional TTL override in seconds.")
@@ -109,6 +120,7 @@ class RetainRequest(BaseModel):
 
 class RetainResponse(BaseModel):
     """Acknowledgement of a retain operation."""
+
     fsm_node_id: FsmNodeId
     policy: RetainPolicy
     expires_at: datetime | None = None
@@ -119,8 +131,10 @@ class RetainResponse(BaseModel):
 # Health (/health)
 # ---------------------------------------------------------------------------
 
+
 class HealthResponse(BaseModel):
     """Service health probe response."""
+
     status: HealthStatus
     version: str
     uptime_seconds: float = Field(ge=0)
@@ -135,8 +149,10 @@ class HealthResponse(BaseModel):
 # Telemetry (/telemetry/stream)
 # ---------------------------------------------------------------------------
 
+
 class TelemetryMetrics(BaseModel):
     """Periodic telemetry snapshot."""
+
     timestamp: datetime
     cpu_percent: float = Field(ge=0, le=100)
     memory_bytes: int = Field(ge=0)
@@ -149,12 +165,14 @@ class TelemetryMetrics(BaseModel):
 
 class TelemetryStreamFrame(BaseModel):
     """One frame of the `/telemetry/stream` SSE stream."""
+
     seq: int = Field(ge=0, description="Monotonically increasing sequence number.")
     metrics: TelemetryMetrics
 
 
 class TelemetryResponse(BaseModel):
     """Wrapper for a batch of telemetry samples (polling variant)."""
+
     window_seconds: int = Field(ge=1)
     samples: list[TelemetryMetrics]
 
@@ -163,8 +181,10 @@ class TelemetryResponse(BaseModel):
 # ScoreResult (System-1)
 # ---------------------------------------------------------------------------
 
+
 class ScoreBreakdown(BaseModel):
     """Individual component contributing to an overall score."""
+
     name: str
     weight: float = Field(default=1.0, ge=0)
     value: float
@@ -176,6 +196,7 @@ class RrfSourceRank(BaseModel):
     Each ranked source contributes ``1 / (k + rank)`` to the fused score;
     ranks are 1-based. Sources absent from the ranking list contribute 0.
     """
+
     source: str = Field(..., min_length=1, description="Ranked-source identifier (e.g. 'fts', 'vec').")
     rank: int = Field(default=0, ge=0, description="1-based rank; 0 means the candidate was not ranked by this source.")
 
@@ -192,6 +213,7 @@ class RrfScoreBreakdown(BaseModel):
     The fused score is ``sum(contribution_i)`` over all ranked sources, with
     the standard smoothing constant ``k = 60`` (Cormack et al., 2009).
     """
+
     k: int = Field(default=60, ge=1, description="RRF smoothing constant.")
     ranks: list[RrfSourceRank] = Field(default_factory=list)
 
@@ -202,6 +224,7 @@ class RrfScoreBreakdown(BaseModel):
 
 class ScoreResult(BaseModel):
     """Outcome of a scoring evaluation against an FSM node or policy."""
+
     fsm_node_id: FsmNodeId
     total_score: float = Field(ge=0, le=1)
     confidence: float = Field(default=0.0, ge=0, le=1)
@@ -214,8 +237,10 @@ class ScoreResult(BaseModel):
 # NoulResult (System-1)
 # ---------------------------------------------------------------------------
 
+
 class NoulResult(BaseModel):
     """Result of a NOUL (Natural Output Understanding Layer) interpretation pass."""
+
     fsm_node_id: FsmNodeId
     interpreted_text: str = Field(default="")
     extracted_entities: list[str] = Field(default_factory=list)
@@ -229,8 +254,10 @@ class NoulResult(BaseModel):
 # ChoiceResult (System-1)
 # ---------------------------------------------------------------------------
 
+
 class ChoiceOption(BaseModel):
     """A single selectable option in a choice resolution."""
+
     label: str
     fsm_node_id: FsmNodeId
     score: float = Field(default=0.0, ge=0, le=1)
@@ -238,6 +265,7 @@ class ChoiceOption(BaseModel):
 
 class ChoiceResult(BaseModel):
     """Outcome of a multi-option choice resolution step."""
+
     prompt: str = Field(default="")
     selected: ChoiceOption | None = None
     alternatives: list[ChoiceOption] = Field(default_factory=list)
@@ -249,17 +277,23 @@ class ChoiceResult(BaseModel):
 # Generic envelope (optional wrapper for API responses)
 # ---------------------------------------------------------------------------
 
+
 class ApiResponse(BaseModel):
     """Generic API response envelope."""
+
     success: bool = True
     error: str | None = None
     data: Any | None = None
+
+
 # ---------------------------------------------------------------------------
 # Hindsight & Exobrain schemas (Phase A)
 # ---------------------------------------------------------------------------
 
+
 class MentalModelType(str, enum.Enum):
     """Mental-model taxonomy used to synthesize recall context."""
+
     USER_PREFERENCES = "user-preferences"
     PROJECT_CONVENTIONS = "project-conventions"
     PROJECT_DECISIONS = "project-decisions"
@@ -267,6 +301,7 @@ class MentalModelType(str, enum.Enum):
 
 class ConversationTurn(BaseModel):
     """A single conversation turn ingested via ``POST /retain``."""
+
     role: str = Field(..., min_length=1)
     content: str = ""
     timestamp: datetime | None = None
@@ -280,6 +315,7 @@ class MemoryRetainRequest(BaseModel):
     ``mental_model``, ...) and the legacy CoreNGN retain contract (``fsm_node_id``,
     ``policy``, ``ttl_seconds``, ``payload``).
     """
+
     turns: list[ConversationTurn] = Field(default_factory=list)
     query: str | None = None
     task: str | None = None
@@ -316,6 +352,8 @@ class MemoryRetainResponse(BaseModel):
             "system1_discard",
             "transient_ephemeral_filtered",
             "empty_payload",
+            "sensitive_data_rejected",
+            "sensitive_key_ambiguous",
         ]
         | None
     ) = None
@@ -327,12 +365,15 @@ class MemoryRetainResponse(BaseModel):
     stripped_reasoning_chars: int = 0
     system1_verdict: dict[str, Any] = Field(default_factory=dict)
     retained_at: datetime
+    categories: list[str] | None = Field(default=None, description="Sensitive pattern names on rejection.")
     fsm_node_id: FsmNodeId | None = None
     policy: RetainPolicy = Field(default=RetainPolicy.PERSISTENT)
     expires_at: datetime | None = None
 
+
 class RecalledItem(BaseModel):
     """A single recalled memory record mapped onto the mental-model taxonomy."""
+
     id: int
     tier: str = Field(description="'declarative' or 'episodic'.")
     mental_model: MentalModelType
@@ -351,6 +392,7 @@ class RecalledItem(BaseModel):
 
 class RecallResponse(BaseModel):
     """Hindsight-compatible recall response with a strict < 300 token ceiling."""
+
     query: str
     repo_identifier: str
     git_branch: str
@@ -364,6 +406,7 @@ class RecallResponse(BaseModel):
     truncated: bool = False
     latency_ms: float = 0.0
 
+
 class ModelInfo(BaseModel):
     """Descriptor for one mental model or System-1/System-2 runtime component."""
 
@@ -371,6 +414,7 @@ class ModelInfo(BaseModel):
     description: str = ""
     kind: Literal["mental-model", "system-1-runtime", "system-2-runtime"] = "mental-model"
     config: dict[str, Any] = Field(default_factory=dict)
+
 
 class ModelsResponse(BaseModel):
     """``GET /models`` payload: mental models + active runtime configuration."""
@@ -400,12 +444,16 @@ class TracerEvent(BaseModel):
     node_name: str | None = None
     status: str = "ok"
     payload: dict[str, Any] = Field(default_factory=dict)
+
+
 # ---------------------------------------------------------------------------
 # Time-Travel / Pipeline & Curation request schemas (Phase A daemon endpoints)
 # ---------------------------------------------------------------------------
 
+
 class TimeTravelInterceptRequest(BaseModel):
     """Pause an in-flight pipeline thread at its current node for inspection."""
+
     thread_id: str = Field(..., min_length=1)
     reason: str | None = None
 
@@ -415,6 +463,7 @@ class TimeTravelResumeRequest(BaseModel):
 
     thread_id: str = Field(..., min_length=1)
     action: Literal["resume", "abort"] = "resume"
+
 
 class PipelineRunRequest(BaseModel):
     """Execute one full 4-node LangGraph macro-FSM pass (``/pipeline/run``)."""
@@ -427,6 +476,7 @@ class PipelineRunRequest(BaseModel):
 
 class PipelineRunResponse(BaseModel):
     """Outcome of a ``/pipeline/run`` execution with the full audit trail."""
+
     thread_id: str
     status: str
     context_tokens: int = 0
@@ -436,6 +486,7 @@ class PipelineRunResponse(BaseModel):
     final_artifact: str | None = None
     audit_trail: list[dict[str, Any]] = Field(default_factory=list)
 
+
 class MemoryPinRequest(BaseModel):
     """Pin (or unpin) a declarative fact as immutable."""
 
@@ -443,6 +494,7 @@ class MemoryPinRequest(BaseModel):
     key: str = Field(..., min_length=1)
     pinned: bool = True
     git_branch: str | None = None
+
 
 class MemoryForgetRequest(BaseModel):
     """Atomically purge a declarative fact or episodic artifact."""
@@ -453,6 +505,7 @@ class MemoryForgetRequest(BaseModel):
 
 class MemoryPruneRequest(BaseModel):
     """Batch garbage-collect outdated / low-salience memories."""
+
     older_than_days: int = Field(default=30, ge=0)
     min_salience_score: float = Field(default=0.5, ge=0.0, le=1.0)
     dry_run: bool = False
@@ -468,5 +521,6 @@ class BranchMergeRequest(BaseModel):
     source_branch: str = Field(..., min_length=1, description="Feature branch holding speculative memories.")
     target_branch: str = Field(default="main", min_length=1, description="Target branch (trunk) for promotion.")
     repo_identifier: str | None = Field(
-        None, description="Repository scope; defaults to the daemon's active repository.",
+        None,
+        description="Repository scope; defaults to the daemon's active repository.",
     )

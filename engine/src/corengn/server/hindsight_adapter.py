@@ -41,6 +41,7 @@ from corengn.api.schemas import (
     RecalledItem,
     RecallResponse,
 )
+from corengn.safety.sensitive import REASON_KEY_AMBIGUOUS, SensitiveDataFilter
 from corengn.server.sse_bus import TracerEventBus
 from corengn.storage.engine import assert_local_storage
 from corengn.storage.mental_models import MentalModelMapper
@@ -51,6 +52,7 @@ from corengn.storage.mental_models import MentalModelMapper
 
 #: Hard recall ceiling: responses are strictly < 300 tokens.
 RECALL_TOKEN_CEILING = 299
+
 
 def _minimum_query_matches(terms: set[str]) -> int:
     # A single shared word is weak evidence for a longer, multi-topic query.
@@ -76,12 +78,8 @@ _THINK_BLOCK_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _REASONING_BLOCK_RE = re.compile(r"<reasoning>(.*?)</reasoning>", re.DOTALL | re.IGNORECASE)
-_SCRATCHPAD_BLOCK_RE = re.compile(
-    r"<\s*scratchpad\s*>(.*?)</\s*scratchpad\s*>", re.DOTALL | re.IGNORECASE
-)
-_TRACEBACK_RE = re.compile(
-    r"Traceback \(most recent call last\):\n(?:.+\n)*?.+Error:.+"
-)
+_SCRATCHPAD_BLOCK_RE = re.compile(r"<\s*scratchpad\s*>(.*?)</\s*scratchpad\s*>", re.DOTALL | re.IGNORECASE)
+_TRACEBACK_RE = re.compile(r"Traceback \(most recent call last\):\n(?:.+\n)*?.+Error:.+")
 
 #: Mental model -> CoreNGN declarative taxonomy mapping.
 MENTAL_MODEL_TO_CATEGORY: dict[MentalModelType, tuple[str, str]] = {
@@ -116,16 +114,15 @@ def detect_python_code(text: str) -> bool:
     if re.search(r"```(?:[a-zA-Z0-9_+-]*)?\s*\n", text, re.IGNORECASE):
         return True
     stripped = text.strip()
-    if any(
-        stripped.startswith(prefix)
-        for prefix in ("def ", "class ", "import ", "from ", "async def ", "@")
-    ):
+    if any(stripped.startswith(prefix) for prefix in ("def ", "class ", "import ", "from ", "async def ", "@")):
         return True
     # Also detect inline Python imports, dangerous calls, or dunder access
-    return bool(re.search(
-        r"\b(?:import\s+[a-zA-Z_]|from\s+[a-zA-Z_.]+\s+import|eval\s*\(|exec\s*\(|compile\s*\(|__import__\s*\(|open\s*\(|getattr\s*\(|setattr\s*\(|delattr\s*\(|globals\s*\(|locals\s*\(|vars\s*\(|breakpoint\s*\(|input\s*\(|__builtins__|__subclasses__|__globals__|__code__|__class__|__bases__|__mro__)\b",
-        text,
-    ))
+    return bool(
+        re.search(
+            r"\b(?:import\s+[a-zA-Z_]|from\s+[a-zA-Z_.]+\s+import|eval\s*\(|exec\s*\(|compile\s*\(|__import__\s*\(|open\s*\(|getattr\s*\(|setattr\s*\(|delattr\s*\(|globals\s*\(|locals\s*\(|vars\s*\(|breakpoint\s*\(|input\s*\(|__builtins__|__subclasses__|__globals__|__code__|__class__|__bases__|__mro__)\b",
+            text,
+        )
+    )
 
 
 def is_transient_payload(text: str) -> bool:
@@ -136,16 +133,41 @@ def is_transient_payload(text: str) -> bool:
 
     lower = t_clean.lower()
     casual_fillers = {
-        "ok", "va bene", "procedi", "perfetto", "grazie", "ciao", "attendiamo", "fai pure",
-        "yes", "proceed", "go ahead", "thanks", "done", "understood", "all clear"
+        "ok",
+        "va bene",
+        "procedi",
+        "perfetto",
+        "grazie",
+        "ciao",
+        "attendiamo",
+        "fai pure",
+        "yes",
+        "proceed",
+        "go ahead",
+        "thanks",
+        "done",
+        "understood",
+        "all clear",
     }
     if lower in casual_fillers or (len(t_clean) < 35 and any(lower.startswith(f) for f in casual_fillers)):
         return True
 
     ephemeral_markers = (
-        "wget -c", "huggingface.co/resolve", "curl -s", "curl -x", "resolving us.aws.cdn",
-        "--show-progress", "partial content", "octet-stream", "salvataggio in:",
-        "saving to:", "k/s", "kb/s", "mb/s", "gb/s", "[+++++",
+        "wget -c",
+        "huggingface.co/resolve",
+        "curl -s",
+        "curl -x",
+        "resolving us.aws.cdn",
+        "--show-progress",
+        "partial content",
+        "octet-stream",
+        "salvataggio in:",
+        "saving to:",
+        "k/s",
+        "kb/s",
+        "mb/s",
+        "gb/s",
+        "[+++++",
     )
     return any(m in lower for m in ephemeral_markers) and not any(
         k in lower for k in ("rule:", "convention:", "architecture:", "adr:", "standard:")
@@ -162,6 +184,7 @@ class CoreNGNServerContext:
 
     def __init__(self, db_path: Path | str | None = None, repo_root: Path | str | None = None):
         config = BridgeConfig.from_env(db_path=db_path, repo_root=repo_root)
+        self.sensitive = SensitiveDataFilter.from_env()
         self.db_path = config.db_path
         assert_local_storage(self.db_path)
 
@@ -309,8 +332,14 @@ class CoreNGNServerContext:
     # ------------------------------------------------------------------
 
     def _search_declarative(
-        self, query: str, target_repo: str, branches: list[str], limit: int,
-        *, evidence_terms: set[str] | None = None, exact_memory_scope: bool = False,
+        self,
+        query: str,
+        target_repo: str,
+        branches: list[str],
+        limit: int,
+        *,
+        evidence_terms: set[str] | None = None,
+        exact_memory_scope: bool = False,
     ) -> list[dict[str, Any]]:
         """Branch-scoped declarative fact search with taxonomy-weighted token scoring."""
         now_dt = datetime.now(timezone.utc)
@@ -335,8 +364,12 @@ class CoreNGNServerContext:
 
         query_tokens = {tok.lower() for tok in re.split(r"[^a-zA-Z0-9_]+", query) if len(tok) >= 2}
         type_weights = {
-            "IDENTITY": 2.0, "PREFERENCE": 1.8, "RULE": 1.5,
-            "FACT": 0.4, "EXPERIENCE": 0.4, "BELIEF": 0.15,
+            "IDENTITY": 2.0,
+            "PREFERENCE": 1.8,
+            "RULE": 1.5,
+            "FACT": 0.4,
+            "EXPERIENCE": 0.4,
+            "BELIEF": 0.15,
         }
 
         scored: list[tuple[float, int, dict[str, Any]]] = []
@@ -388,7 +421,9 @@ class CoreNGNServerContext:
         limit: int = 10,
         include_code_context: bool = False,
         code_context_repo: str | None = None,
-        *, require_query_evidence: bool = False, exact_memory_scope: bool = False,
+        *,
+        require_query_evidence: bool = False,
+        exact_memory_scope: bool = False,
     ) -> RecallResponse:
         """Hybrid recall mapped onto mental models with a strict < 300 token ceiling."""
         started = time.perf_counter()
@@ -400,7 +435,12 @@ class CoreNGNServerContext:
         # -- Declarative tier (taxonomy-weighted token scoring) -------------
         terms = set(manual_recall_tokens(query)) if require_query_evidence else None
         decl_rows = self._search_declarative(
-            query, target_repo, branches, limit=limit, evidence_terms=terms, exact_memory_scope=exact_memory_scope,
+            query,
+            target_repo,
+            branches,
+            limit=limit,
+            evidence_terms=terms,
+            exact_memory_scope=exact_memory_scope,
         )
         decl_items: list[tuple[float, dict[str, Any]]] = []
         for row in decl_rows:
@@ -409,17 +449,19 @@ class CoreNGNServerContext:
                 parsed_value = json.loads(raw_value)
             except (ValueError, TypeError):
                 parsed_value = raw_value
-            fact = DeclarativeFact.model_validate({
-                "id": int(row["id"]),
-                "repo_identifier": str(row["repo_identifier"]),
-                "git_branch": str(row["git_branch"]),
-                "category": str(row["category"]),
-                "key": str(row["key"]),
-                "value": parsed_value,
-                "memory_type": str(row["memory_type"]),
-                "pinned": bool(int(row["pinned"])),
-                "updated_at": str(row["updated_at"]),
-            })
+            fact = DeclarativeFact.model_validate(
+                {
+                    "id": int(row["id"]),
+                    "repo_identifier": str(row["repo_identifier"]),
+                    "git_branch": str(row["git_branch"]),
+                    "category": str(row["category"]),
+                    "key": str(row["key"]),
+                    "value": parsed_value,
+                    "memory_type": str(row["memory_type"]),
+                    "pinned": bool(int(row["pinned"])),
+                    "updated_at": str(row["updated_at"]),
+                }
+            )
             item = self.mapper.fact_to_mental_model_item(fact, score=0.9 if int(row["pinned"]) else 0.75)
             decl_items.append(
                 (item.score, {**item.model_dump(), "recency_decay": compute_recency_decay(str(row["updated_at"]))})
@@ -429,10 +471,13 @@ class CoreNGNServerContext:
         # -- Episodic tier (hybrid FTS5 BM25 + vec_episodic + RRF k=60) --
         episode_limit = max(4, limit // 2)
         episodes = self.episodic.retrieve_hybrid(
-            query=query, top_k=episode_limit, git_branch=git_branch, repo_identifier=target_repo,
-            query_evidence=(
-                lambda text: _query_match_count(terms, text) >= _minimum_query_matches(terms)
-            ) if terms is not None else None,
+            query=query,
+            top_k=episode_limit,
+            git_branch=git_branch,
+            repo_identifier=target_repo,
+            query_evidence=(lambda text: _query_match_count(terms, text) >= _minimum_query_matches(terms))
+            if terms is not None
+            else None,
         )
         ep_items: list[dict[str, Any]] = []
         for ep in episodes:
@@ -475,9 +520,7 @@ class CoreNGNServerContext:
 
         for ep in ep_items:
             compact_art = " ".join(ep["content"].split())[:200]
-            line = (
-                f"- [ep#{ep['id']} score={ep['score']:.2f} rrf={ep['rrf_score']:.2f}] {compact_art}"
-            )
+            line = f"- [ep#{ep['id']} score={ep['score']:.2f} rrf={ep['rrf_score']:.2f}] {compact_art}"
             if _fits([line]):
                 lines.append(line)
                 included_ep.append(ep)
@@ -566,10 +609,7 @@ class CoreNGNServerContext:
             context_payload=context_payload,
             estimated_tokens=int(min(estimated_tokens, ceiling)),
             max_token_ceiling=ceiling,
-            mental_models={
-                k: [self._to_recalled_item(i) for i in v]
-                for k, v in mental_models_map.items()
-            },
+            mental_models={k: [self._to_recalled_item(i) for i in v] for k, v in mental_models_map.items()},
             items=[self._to_recalled_item(i) for i in all_items],
             code_context=code_context,
             truncated=bool(truncated),
@@ -600,10 +640,59 @@ class CoreNGNServerContext:
     # Retain: System-1 gated ingestion into SQLite WAL tiers
     # ------------------------------------------------------------------
 
+    def _sensitive_rejection(
+        self, request: MemoryRetainRequest, categories: tuple[str, ...], reason: str | None
+    ) -> MemoryRetainResponse:
+        self.record_operation(is_error=True)
+        return MemoryRetainResponse(
+            retained=False,
+            reason="sensitive_key_ambiguous" if reason == REASON_KEY_AMBIGUOUS else "sensitive_data_rejected",
+            categories=list(categories),
+            mental_model=request.mental_model or MentalModelType.PROJECT_DECISIONS,
+            tier="none",
+            record_id=0,
+            repo_identifier="",
+            git_branch="",
+            retained_at=datetime.now(timezone.utc),
+        )
+
+    def _sanitize_retain(self, request: MemoryRetainRequest) -> MemoryRetainRequest | MemoryRetainResponse:
+        if not self.sensitive.enabled:
+            return request
+        updates: dict[str, Any] = {}
+        for field in ("category", "key", "repo_identifier", "git_branch", "fsm_node_id"):
+            result = self.sensitive.sanitize(getattr(request, field), identity=True)
+            if result.rejected:
+                return self._sensitive_rejection(request, result.categories, result.reason)
+        for field in ("query", "task", "artifact", "value", "tags", "payload"):
+            result = self.sensitive.sanitize(getattr(request, field))
+            if result.rejected:
+                return self._sensitive_rejection(request, result.categories, result.reason)
+            updates[field] = result.value
+        turns = []
+        for turn in request.turns:
+            turn_updates: dict[str, Any] = {}
+            for field in ("role", "content", "metadata"):
+                result = self.sensitive.sanitize(getattr(turn, field))
+                if result.rejected:
+                    return self._sensitive_rejection(request, result.categories, result.reason)
+                turn_updates[field] = result.value
+            turns.append(turn.model_copy(update=turn_updates))
+        return request.model_copy(update={**updates, "turns": turns})
+
     def retain(
-        self, request: MemoryRetainRequest, *, exact_graph_scope: bool = False, graph_scope: str | None = None,
+        self,
+        request: MemoryRetainRequest,
+        *,
+        exact_graph_scope: bool = False,
+        graph_scope: str | None = None,
     ) -> MemoryRetainResponse:
         """Ingest an agent conversation turn / FSM artifact with System-1 gating & AST sandbox enforcement."""
+        sanitized = self._sanitize_retain(request)
+        if isinstance(sanitized, MemoryRetainResponse):
+            return sanitized
+        request = sanitized
+
         # -- 1. Assemble payload text (each source cleaned individually) -----
         parts: list[str] = []
         total_stripped = 0
@@ -631,6 +720,12 @@ class CoreNGNServerContext:
         # -- 2. Final defensive pass over the assembled payload ---------------
         cleaned_text, extra_stripped = strip_transient_reasoning(raw_text)
         stripped_chars = total_stripped + int(extra_stripped)
+        # A match newly formed by stripping or joining fields cannot be safely
+        # mapped back to the original fields used for persistence.
+        for text in (raw_text, cleaned_text):
+            verdict = self.sensitive.inspect(text)
+            if verdict.categories:
+                return self._sensitive_rejection(request, verdict.categories, None)
 
         # -- 3. Resolve mental model + Git scope ------------------------------
         classified_model, _classified_tier, default_category, _default_pinned = (
@@ -641,11 +736,16 @@ class CoreNGNServerContext:
         target_branch = (request.git_branch or self.engine.git_context.git_branch).strip()
 
         # -- 4. System-1 gating: route + score + noul (+ 5-layer AST sandbox) -
+        fact_key = (request.key or "").strip()
+        fact_category = request.category
+        if fact_category is None and fact_key and request.value is not None:
+            fact_category = "general"
+        explicit_fact = bool(fact_key and (fact_category or "").strip())
         state: dict[str, Any] = {
             "task": request.task or cleaned_text[:200],
             "artifact": cleaned_text,
-            "category": request.category,
-            "key": request.key,
+            "category": fact_category if explicit_fact else None,
+            "key": fact_key,
         }
         route = self.decision.route_memory_ingestion(state)
         score_res = self.decision.score(
@@ -712,9 +812,7 @@ class CoreNGNServerContext:
             )
 
         # -- 4b. Handle empty text and incomplete explicit facts -------
-        incomplete_fact = request.value is not None and not (
-            (request.category or "").strip() and (request.key or "").strip()
-        )
+        incomplete_fact = request.value is not None and not explicit_fact
         if not (cleaned_text or raw_text) and (request.value is None or incomplete_fact):
             reason = "incomplete_fact" if incomplete_fact else "empty_payload_after_strip"
             self.record_operation(is_error=incomplete_fact)
@@ -738,7 +836,7 @@ class CoreNGNServerContext:
             )
 
         # -- 5. Gatekeeper: Discard transient chatter or explicit reject -------
-        if route.chosen == "discard" and not (request.category and request.key):
+        if route.chosen == "discard" and not explicit_fact:
             self.record_operation()
             self.bus.publish_sync(
                 event_type="memory_transaction",
@@ -759,11 +857,7 @@ class CoreNGNServerContext:
                 retained_at=retained_at,
             )
 
-        if (
-            not (request.category and request.key)
-            and not request.pinned
-            and is_transient_payload(cleaned_text or raw_text)
-        ):
+        if not explicit_fact and not request.pinned and is_transient_payload(cleaned_text or raw_text):
             self.record_operation()
             self.bus.publish_sync(
                 event_type="memory_transaction",
@@ -785,9 +879,9 @@ class CoreNGNServerContext:
             )
 
         # -- 5b. Persist atomic tuples into SQLite WAL tiers ------------------
-        if route.chosen == "declarative" or (request.category and request.key):
-            category = (request.category or default_category).strip().lower()
-            key = (request.key or self._derive_fact_key(cleaned_text)).strip()
+        if route.chosen == "declarative" or explicit_fact:
+            category = ((fact_category or "").strip() or default_category).lower()
+            key = fact_key or self._derive_fact_key(cleaned_text)
             value = request.value if request.value is not None else cleaned_text
             memory_type = MENTAL_MODEL_TO_CATEGORY[mental_model][1]
             pinned_flag = bool(request.pinned) or mental_model is MentalModelType.PROJECT_CONVENTIONS
@@ -847,7 +941,9 @@ class CoreNGNServerContext:
                         link_source = f"{request.key or ''} {val_str} {link_source}".strip()
                 if link_source:
                     self.graph_service.link_memory_text(
-                        int(record_id), tier, link_source,
+                        int(record_id),
+                        tier,
+                        link_source,
                         repo_hint=graph_scope if exact_graph_scope else target_repo,
                         exact_scope=exact_graph_scope,
                     )
@@ -883,9 +979,7 @@ class CoreNGNServerContext:
             retained_at=retained_at,
             fsm_node_id=request.fsm_node_id,
             policy=request.policy,
-            expires_at=(
-                datetime.fromisoformat(expires_iso) if expires_iso else None
-            ),
+            expires_at=(datetime.fromisoformat(expires_iso) if expires_iso else None),
         )
 
     def merge_branch_memories(

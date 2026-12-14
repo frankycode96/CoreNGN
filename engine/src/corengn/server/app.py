@@ -54,6 +54,7 @@ from corengn.api.schemas import (
     TimeTravelResumeRequest,
 )
 from corengn.graph import CodeGraphService, build_graph_router
+from corengn.graph.service import NO_GRAPH_ROOTS_CONFIGURED
 from corengn.server.hindsight_adapter import (
     MENTAL_MODEL_TO_CATEGORY,
     RECALL_TOKEN_CEILING,
@@ -73,6 +74,7 @@ from corengn.server.sse_bus import (
     sse_comment_ping,
     sse_headers,
 )
+from corengn.server.storage_diagnostics import report_storage_paths
 from corengn.storage.engine import SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
@@ -360,6 +362,9 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        report_storage_paths(ctx.db_path, graph_service.storage_paths)
+        if not graph_service.get_allowlist():
+            logging.getLogger("uvicorn.error.corengn.graph").warning(NO_GRAPH_ROOTS_CONFIGURED)
         yield
         ctx.close()
 
@@ -608,9 +613,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
                 elif action in {"intercept", "resume"}:
                     thread_id = str(cmd.get("thread_id") or cmd.get("id") or "")
                     if not thread_id:
-                        await websocket.send_text(
-                            json.dumps({"type": "error", "detail": "thread_id required"})
-                        )
+                        await websocket.send_text(json.dumps({"type": "error", "detail": "thread_id required"}))
                         continue
                     if action == "intercept":
                         session = ctx.active_sessions.get(thread_id)
@@ -662,41 +665,25 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             finally:
                 ctx.bus.unsubscribe(queue)
 
-        return StreamingResponse(
-            _event_stream(), media_type="text/event-stream", headers=sse_headers()
-        )
+        return StreamingResponse(_event_stream(), media_type="text/event-stream", headers=sse_headers())
 
     @app.get("/telemetry/stream")
     async def telemetry_stream(request: Request, since_seq: int | None = None) -> StreamingResponse:
-        (
-            "Real-time TelemetryMetrics SSE stream with `seq`, `event`, `data`, "
-            "`:ping` heartbeat, and `since_seq` replay."
-        )
+        "Real-time TelemetryMetrics SSE stream with `seq`, `event`, `data`, `:ping` heartbeat, and `since_seq` replay."
         effective_since = _parse_since_seq(request, since_seq)
 
         async def _metrics_stream():
             if effective_since is not None:
                 for past_frame in ctx.replay_telemetry(since_seq=effective_since):
-                    yield (
-                        f"id: {past_frame['seq']}\n"
-                        f"event: telemetry\n"
-                        f"data: {json.dumps(past_frame)}\n\n"
-                    )
+                    yield (f"id: {past_frame['seq']}\nevent: telemetry\ndata: {json.dumps(past_frame)}\n\n")
             while True:
                 if await client_disconnected(request):
                     break
                 frame = await asyncio.to_thread(ctx.sample_telemetry_frame)
-                yield (
-                    f":ping\n\n"
-                    f"id: {frame['seq']}\n"
-                    f"event: telemetry\n"
-                    f"data: {json.dumps(frame)}\n\n"
-                )
+                yield (f":ping\n\nid: {frame['seq']}\nevent: telemetry\ndata: {json.dumps(frame)}\n\n")
                 await asyncio.sleep(2.0)
 
-        return StreamingResponse(
-            _metrics_stream(), media_type="text/event-stream", headers=sse_headers()
-        )
+        return StreamingResponse(_metrics_stream(), media_type="text/event-stream", headers=sse_headers())
 
     # ------------------------------------------------------------------
     # Pipeline (time-travel capable macro-FSM) endpoints
@@ -740,9 +727,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
             gatekeeper_passed=bool(result.get("gatekeeper_passed", False)),
             gatekeeper_score=float(result.get("gatekeeper_score", 0.0)),
             consolidated_episode_id=(
-                int(result["consolidated_episode_id"])
-                if result.get("consolidated_episode_id") is not None
-                else None
+                int(result["consolidated_episode_id"]) if result.get("consolidated_episode_id") is not None else None
             ),
             final_artifact=result.get("final_artifact"),
             audit_trail=[dict(e) for e in (result.get("audit_trail") or [])],
@@ -780,9 +765,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
 
     @app.get("/memory/facts")
     @app.get("/facts")
-    async def memory_facts(
-        category: str | None = None, limit: int = 50
-    ) -> list[dict[str, Any]]:
+    async def memory_facts(category: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """List declarative facts (filtered in SQL when `category` is supplied)."""
         cat_clean = category.strip().lower() if category and category.strip() else None
         facts = await asyncio.to_thread(
@@ -802,9 +785,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     @app.get("/episodes")
     async def memory_episodes(limit: int = 20) -> list[dict[str, Any]]:
         """List recent episodic artifacts with hybrid scores."""
-        episodes = await asyncio.to_thread(
-            ctx.episodic.list_recent, limit=max(1, min(int(limit), 100))
-        )
+        episodes = await asyncio.to_thread(ctx.episodic.list_recent, limit=max(1, min(int(limit), 100)))
         return [ep.model_dump() for ep in episodes]
 
     @app.post("/memory/pin")
@@ -842,9 +823,7 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
     async def memory_forget(request: MemoryForgetRequest) -> dict[str, Any]:
         """Forget a target record (force=True bypasses pin protection)."""
         try:
-            res = await asyncio.to_thread(
-                ctx.curator.forget, request.target, force=bool(request.force)
-            )
+            res = await asyncio.to_thread(ctx.curator.forget, request.target, force=bool(request.force))
             return {
                 "ok": bool(res.deleted),
                 "status": "deleted" if res.deleted else "not_found",
@@ -900,14 +879,10 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         """Explain why a record was recalled (curation provenance + RRF/BM25/Vector breakdown)."""
         effective_query = (query or q or "").strip()
         if not effective_query:
-            return JSONResponse(
-                status_code=422, content={"detail": "Query parameter 'query' is required."}
-            )
+            return JSONResponse(status_code=422, content={"detail": "Query parameter 'query' is required."})
         started = time.perf_counter()
         try:
-            report = await asyncio.to_thread(
-                ctx.curator.explain, effective_query, top_k=max(1, min(int(top_k), 20))
-            )
+            report = await asyncio.to_thread(ctx.curator.explain, effective_query, top_k=max(1, min(int(top_k), 20)))
             latency_ms = (time.perf_counter() - started) * 1000.0
             return _format_explain_report(report, latency_ms)
         except Exception:
@@ -932,14 +907,10 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         effective_query = str(merged.get("query") or merged.get("q") or "").strip()
         top_k = int(merged.get("top_k", 5))
         if not effective_query:
-            return JSONResponse(
-                status_code=422, content={"detail": "Field 'query' is required."}
-            )
+            return JSONResponse(status_code=422, content={"detail": "Field 'query' is required."})
         started = time.perf_counter()
         try:
-            report = await asyncio.to_thread(
-                ctx.curator.explain, effective_query, top_k=max(1, min(top_k, 20))
-            )
+            report = await asyncio.to_thread(ctx.curator.explain, effective_query, top_k=max(1, min(top_k, 20)))
             latency_ms = (time.perf_counter() - started) * 1000.0
             return _format_explain_report(report, latency_ms)
         except Exception:
@@ -957,13 +928,11 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         target_repo = (repo_identifier or ctx.engine.git_context.repo_identifier).strip()
         with ctx.engine.connection() as conn:
             fact_rows = conn.execute(
-                "SELECT git_branch, COUNT(*) AS n FROM declarative_facts"
-                " WHERE repo_identifier=? GROUP BY git_branch",
+                "SELECT git_branch, COUNT(*) AS n FROM declarative_facts WHERE repo_identifier=? GROUP BY git_branch",
                 (target_repo,),
             ).fetchall()
             ep_rows = conn.execute(
-                "SELECT git_branch, COUNT(*) AS n FROM episodic_artifacts"
-                " WHERE repo_identifier=? GROUP BY git_branch",
+                "SELECT git_branch, COUNT(*) AS n FROM episodic_artifacts WHERE repo_identifier=? GROUP BY git_branch",
                 (target_repo,),
             ).fetchall()
         fact_counts = {str(r["git_branch"]): int(r["n"]) for r in fact_rows}
@@ -998,16 +967,12 @@ def create_app(db_path: Path | str | None = None, repo_root: Path | str | None =
         target = (request.target_branch or "main").strip()
         repo = (request.repo_identifier or ctx.engine.git_context.repo_identifier).strip()
         if not source:
-            return JSONResponse(
-                status_code=422, content={"detail": "Field 'source_branch' is required."}
-            )
+            return JSONResponse(status_code=422, content={"detail": "Field 'source_branch' is required."})
         try:
             stats = await asyncio.to_thread(ctx.merge_branch_memories, source, target, repo)
         except Exception:
             logger.exception("Error in /memory/branch/merge from %s to %s", source, target)
-            return JSONResponse(
-                status_code=500, content={"detail": "Branch memory merge failed."}
-            )
+            return JSONResponse(status_code=500, content={"detail": "Branch memory merge failed."})
         ctx.bus.publish_sync(
             event_type="memory_transaction",
             thread_id=f"merge:{uuid.uuid4().hex[:8]}",
