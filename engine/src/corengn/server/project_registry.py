@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from agent_bridge.memory.git_context import resolve_git_context
-from corengn.graph.service import CodeGraphService, GraphValidationError
+from corengn.graph.service import NO_GRAPH_ROOTS_CONFIGURED, CodeGraphService, GraphValidationError
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -33,6 +33,9 @@ class ProjectRegistry:
         path = Path(raw)
         if not path.is_absolute() or '..' in raw.replace('\\', '/').split('/') or '\x00' in raw:
             raise GraphValidationError(400, 'Expected an absolute root without traversal.')
+        roots = self.graph.get_allowlist()
+        if not roots:
+            raise GraphValidationError(403, NO_GRAPH_ROOTS_CONFIGURED)
         try:
             try:
                 resolved = path.resolve(strict=True)
@@ -42,8 +45,8 @@ class ProjectRegistry:
                 resolved = path.resolve(strict=False)
         except (OSError, RuntimeError) as exc:
             raise GraphValidationError(400, 'Project root is unavailable.') from exc
-        if not any(path.is_relative_to(r) and resolved.is_relative_to(r) for r in self.graph.get_allowlist()):
-            raise GraphValidationError(403, 'Project root is outside the configured graph allowlist.')
+        if not any(path.is_relative_to(r) and resolved.is_relative_to(r) for r in roots):
+            raise GraphValidationError(403, 'Project root is outside CORENGN_GRAPH_ROOTS. Choose a configured root.')
         if not resolved.is_dir() and not (allow_missing and not resolved.exists()):
             raise GraphValidationError(400, 'Project root must be a directory.')
         return resolved

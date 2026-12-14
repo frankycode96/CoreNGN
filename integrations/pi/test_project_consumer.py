@@ -28,6 +28,7 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
     for folder in (indexed, unindexed, cwd, home):
         (folder / 'symbol.py').write_text('def quasar_example():\n    return 17\n')
     subprocess.run(['git', 'init', '-q', str(indexed)], check=True)
+    subprocess.run(['git', 'init', '-q', str(cwd)], check=True)
     assert subprocess.check_output(['git', '-C', str(indexed), 'ls-files'], text=True) == ''
     (unindexed / 'nested').mkdir()
     plain_file = unindexed / 'nested' / 'symbol.py'
@@ -158,6 +159,8 @@ def test_pi_explicit_project_scope(tmp_path, monkeypatch):
             assert paths.count('/projects/resolve') == 21
             assert paths.count('/projects') == 1
             graph_calls = [(method, path, query) for method, path, query in routes if path.startswith('/graph/')]
+            # Session startup checks the daemon's roots without submitting an outside Git path.
+            assert graph_calls.pop(0) == ('GET', '/graph/status', {})
             assert [path for _, path, _ in graph_calls] == [
                 '/graph/search', '/graph/search', '/graph/neighbors', '/graph/path', '/graph/impact', '/graph/context',
                 '/graph/search', '/graph/search', '/graph/search',

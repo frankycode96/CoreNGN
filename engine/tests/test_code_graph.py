@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from corengn.graph.service import ENV_GRAPH_ROOTS, CodeGraphService
 from corengn.server.app import create_app
 
 
@@ -40,6 +43,67 @@ def _wait_index_done(client: TestClient, job_id: str, headers: dict[str, str] | 
                 return job
         time.sleep(0.05)
     raise AssertionError(f"Graph index job {job_id} did not finish within timeout")
+
+
+@pytest.mark.parametrize("roots", [None, "", "   ", f" {os.pathsep} {os.pathsep} "])
+def test_allowlist_requires_explicit_roots(monkeypatch, roots):
+    if roots is None:
+        monkeypatch.delenv(ENV_GRAPH_ROOTS, raising=False)
+    else:
+        monkeypatch.setenv(ENV_GRAPH_ROOTS, roots)
+    assert CodeGraphService.get_allowlist() == []
+
+
+def test_roots_required_for_writes_not_existing_graph_reads(tmp_path, monkeypatch, caplog):
+    (tmp_path / ".env").touch()
+    for key in ("AUTH_TOKEN", "GRAPH_DB", "GRAPH_CACHE_DIR", "GRAPH_HTML_DIR"):
+        monkeypatch.delenv(f"CORENGN_{key}", raising=False)
+    first, second = (tmp_path / name for name in ("first", "second"))
+    repo = _make_sample_repo(first).resolve()
+    second.mkdir()
+    similar = tmp_path / "second-other"
+    similar.mkdir()
+    monkeypatch.setenv(ENV_GRAPH_ROOTS, f" {first} {os.pathsep} {second} ")
+    db_path = tmp_path / "memory.db"
+    with TestClient(create_app(db_path=db_path, repo_root=tmp_path)) as client:
+        assert client.get("/graph/status").json()["allowlist"] == [str(first.resolve()), str(second.resolve())]
+        job = client.post("/graph/index", json={"repo_path": str(repo)})
+        assert job.status_code == 202
+        graph_scope = job.json()["scope"]
+        assert _wait_index_done(client, job.json()["job_id"])["status"] == "completed"
+        registration = client.post("/projects", json={"root": str(second.resolve()), "name": "second"})
+        assert registration.status_code == 200 and registration.json()["available"] is True
+        project_id = registration.json()["id"]
+        assert client.post("/graph/index", json={"repo_path": str(similar)}).status_code == 403
+        assert client.post("/projects", json={"root": str(similar), "name": "outside"}).status_code == 403
+
+    monkeypatch.delenv(ENV_GRAPH_ROOTS)
+    caplog.clear()
+    with TestClient(create_app(db_path=db_path, repo_root=tmp_path)) as client:
+        assert client.get("/graph/status").json()["allowlist"] == []
+        for response in (
+            client.post("/graph/index", json={"repo_path": str(repo)}),
+            client.post("/projects", json={"root": str(repo), "name": "first"}),
+            client.patch(f"/projects/{project_id}/root", json={"root": str(repo)}),
+        ):
+            assert response.status_code == 403
+            assert "CORENGN_GRAPH_ROOTS" in response.json()["detail"]
+            assert "restart" in response.json()["detail"]
+        assert client.get("/projects/resolve", params={"selector": project_id}).json() == {
+            "status": "unavailable", "id": project_id,
+        }
+        assert any(p["id"] == project_id and p["available"] is False for p in client.get("/projects").json())
+        for selector in (graph_scope, str(repo), None):
+            params = {"q": "SQLiteWALPool"}
+            if selector is not None:
+                params["repo"] = selector
+            graph_read = client.get("/graph/search", params=params)
+            assert graph_read.status_code == 200 and graph_read.json()["nodes"]
+        assert client.get("/health").status_code == 200
+        memory = client.post("/retain", json={"category": "conventions", "key": "graph-test", "value": "safe"})
+        assert memory.status_code == 200 and memory.json()["retained"] is True
+        assert client.get("/memory/facts", params={"category": "conventions"}).json()[0]["key"] == "graph-test"
+    assert sum("No graph roots configured" in message for message in caplog.messages) == 1
 
 
 def test_code_graph_indexing_queries_incremental_and_memory_linking(

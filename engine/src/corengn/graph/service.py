@@ -43,7 +43,9 @@ ENV_GRAPH_ROOTS = "CORENGN_GRAPH_ROOTS"
 ENV_GRAPH_CACHE_DIR = "CORENGN_GRAPH_CACHE_DIR"
 ENV_GRAPH_HTML_DIR = "CORENGN_GRAPH_HTML_DIR"
 
-DEFAULT_GRAPH_ROOTS = "/home/franco/Progetti"
+NO_GRAPH_ROOTS_CONFIGURED = (
+    "No graph roots configured. Set CORENGN_GRAPH_ROOTS in the daemon environment and restart the daemon."
+)
 
 SCOPES_DDL = """
 CREATE TABLE IF NOT EXISTS kg_scopes (
@@ -136,6 +138,11 @@ class CodeGraphService:
             if not any(row[1] == "index_started_at" for row in conn.execute("PRAGMA table_info(kg_scopes)")):
                 conn.execute("ALTER TABLE kg_scopes ADD COLUMN index_started_at TEXT")
 
+    @property
+    def storage_paths(self) -> tuple[str, Path, Path]:
+        """Return the configured graph database, cache directory, and HTML directory."""
+        return self.db_path, self._cache_base, self._html_base
+
     @staticmethod
     def _resolve_storage_paths(memory_db_path: Path | str | None) -> tuple[str, Path, Path]:
         env_graph_db = os.environ.get(ENV_GRAPH_DB, "").strip()
@@ -171,9 +178,7 @@ class CodeGraphService:
     @staticmethod
     def get_allowlist() -> list[Path]:
         """Parse allowed repository parent roots from ``CORENGN_GRAPH_ROOTS``."""
-        raw = os.environ.get(ENV_GRAPH_ROOTS, DEFAULT_GRAPH_ROOTS).strip()
-        if not raw:
-            raw = DEFAULT_GRAPH_ROOTS
+        raw = os.environ.get(ENV_GRAPH_ROOTS, "")
         roots: list[Path] = []
         for entry in raw.split(os.pathsep):
             cleaned = entry.strip()
@@ -204,10 +209,12 @@ class CodeGraphService:
 
         resolved = Path(os.path.realpath(os.path.expanduser(text)))
         allowlist = self.get_allowlist()
+        if not allowlist:
+            raise GraphValidationError(403, NO_GRAPH_ROOTS_CONFIGURED)
         if not self._is_within_allowlist(resolved, allowlist):
             raise GraphValidationError(
                 403,
-                "Forbidden repository path: target is outside the configured CORENGN_GRAPH_ROOTS allowlist.",
+                "Repository path is outside CORENGN_GRAPH_ROOTS. Choose a repository inside a configured root.",
             )
 
         if not resolved.is_dir():

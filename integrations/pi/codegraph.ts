@@ -1,8 +1,7 @@
 import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { indexedScope, legacyIndexedProject, projectGraphScope, resolveProject, searchProjectFiles } from "./project-scope.ts";
 
 const CORENGN_URL = (
@@ -10,10 +9,6 @@ const CORENGN_URL = (
   process.env.HINDSIGHT_API_URL ||
   "http://127.0.0.1:8766"
 ).replace(/\/+$/, "");
-
-const GRAPH_ALLOWLIST_ROOT = resolve(
-  process.env.CORENGN_GRAPH_ROOT_DEFAULT || join(homedir(), "Progetti")
-);
 
 function buildHeaders(hasJsonBody: boolean): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -67,12 +62,11 @@ function findGitRoot(startDir: string): string | null {
   return null;
 }
 
-function isWithinAllowlist(targetPath: string): boolean {
-  const realTarget = resolve(targetPath);
-  return (
-    realTarget === GRAPH_ALLOWLIST_ROOT ||
-    realTarget.startsWith(`${GRAPH_ALLOWLIST_ROOT}/`)
-  );
+function isWithinAllowlist(targetPath: string, roots: string[]): boolean {
+  return roots.some((root) => {
+    const fromRoot = relative(root, targetPath);
+    return !isAbsolute(fromRoot) && fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`);
+  });
 }
 
 const projectResolveTool = defineTool({
@@ -298,7 +292,7 @@ const graphIndexTool = defineTool({
   label: "Code Graph Index",
   description: "Schedule incremental AST indexing for a repository inside the CORENGN_GRAPH_ROOTS allowlist.",
   parameters: Type.Object({
-    repo_path: Type.String({ description: "Repository path inside ~/Progetti" }),
+    repo_path: Type.String({ description: "Repository path inside a root configured in the daemon's CORENGN_GRAPH_ROOTS" }),
     force: Type.Optional(Type.Boolean({ description: "Force full re-index (default false)" })),
   }),
   async execute(_id, params) {
@@ -331,7 +325,10 @@ export default function (pi: ExtensionAPI) {
 
   async function triggerIncrementalIndex(repoRoot: string): Promise<void> {
     try {
-      await graphFetch("/graph/index", "POST", { repo_path: repoRoot, force: false }, 2500);
+      const target = realpathSync(repoRoot);
+      const { allowlist } = await graphFetch("/graph/status", "GET", undefined, 2500);
+      if (!Array.isArray(allowlist) || !isWithinAllowlist(target, allowlist)) return;
+      await graphFetch("/graph/index", "POST", { repo_path: target, force: false }, 2500);
     } catch {
       // Non-blocking: silently ignore when corengn-daemon is offline.
     }
@@ -362,7 +359,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async () => {
     const gitRoot = findGitRoot(process.cwd());
-    if (gitRoot && isWithinAllowlist(gitRoot)) {
+    if (gitRoot) {
       await triggerIncrementalIndex(gitRoot);
     }
   });
@@ -383,7 +380,7 @@ export default function (pi: ExtensionAPI) {
         ? dirname(resolve(cwd, event.input.path))
         : cwd;
     const gitRoot = findGitRoot(hintPath) ?? findGitRoot(cwd);
-    if (gitRoot && isWithinAllowlist(gitRoot)) {
+    if (gitRoot) {
       scheduleReindex(gitRoot);
     }
     return undefined;
