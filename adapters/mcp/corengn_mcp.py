@@ -116,6 +116,8 @@ class LocalTransport:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or connection.sock is None:
                 raise TransportError("Local daemon request timed out")
+            # On Windows, shutting the socket down doesn't wake a read that is already waiting.
+            connection.sock.settimeout(remaining)
             timer = Timer(remaining, _shutdown, (connection.sock,))
             timer.daemon = True
             timer.start()

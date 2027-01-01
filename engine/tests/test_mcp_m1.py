@@ -105,6 +105,18 @@ def test_transport_deadline_interrupts_waiting_socket(monkeypatch, http_pair):
         assert 0.04 <= time.monotonic() - started < 1
 
 
+def test_waiting_read_ends_even_if_shutdown_does_not_wake_it(monkeypatch, http_pair):
+    client, peer = http_pair
+    with client, peer:
+        client.settimeout(3)  # a regression fails after 3 s instead of hanging
+        monkeypatch.setattr(socket, "create_connection", lambda *a, **kw: client)
+        monkeypatch.setattr(mcp, "_shutdown", lambda sock: None)
+        started = time.monotonic()
+        with pytest.raises(mcp.TransportError):
+            mcp.LocalTransport("http://127.0.0.1", timeout=0.05).request("GET", "/recall")
+        assert time.monotonic() - started < 1
+
+
 def request(method, request_id=None, **params):
     frame = {"jsonrpc": "2.0", "method": method, "params": params}
     if request_id is not None:
