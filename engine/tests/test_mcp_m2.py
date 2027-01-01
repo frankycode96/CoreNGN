@@ -54,6 +54,26 @@ def test_memory_tool_mappings_and_safe_rejection():
     ]
 
 
+def test_project_scopes_memory_tools():
+    transport = Transport([
+        (200, {"results": [{"id": "1", "text": "nota"}], "memories": [{"id": "1"}], "total": 1}),
+        (200, {"retained": True, "record_id": 6}),
+    ])
+    assert invoke("recall", transport, query="coda", project="Forgia3D") == (
+        False, {"results": [{"id": "1", "text": "nota"}], "total": 1},
+    )
+    assert invoke("retain", transport, text="nota", key="k", project="Forgia3D") == (
+        False, {"retained": True, "record_id": 6},
+    )
+    assert invoke("recall", transport, query="coda", project="../admin")[0]
+    assert transport.calls == [
+        ("POST", "/v1/default/banks/Forgia3D/recall", {"payload": {"query": "coda", "max_tokens": 299, "limit": 10}}),
+        ("POST", "/retain", {"payload": {
+            "artifact": "nota", "key": "k", "value": "nota", "repo_identifier": "Forgia3D",
+        }}),
+    ]
+
+
 def test_graph_mappings_and_bounded_cross_repo_search():
     scopes = [f"{index:012x}" for index in range(MAX_FANOUT_REPOS + 3)]
     status = {"repos": [{"scope": scope} for scope in scopes], "active_job": {"error": "private"}}

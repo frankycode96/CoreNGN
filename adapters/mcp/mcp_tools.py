@@ -11,6 +11,7 @@ MAX_FANOUT_REPOS = 4
 MAX_STATUS_REPOS = 20
 MAX_RESULT_BYTES = 12_000
 _SCOPE = re.compile(r"[0-9a-f]{12}")
+_PROJECT = re.compile(r"[A-Za-z0-9_-]+")
 _RETAIN_REASONS = frozenset({
     "sandbox_violation", "incomplete_fact", "empty_payload_after_strip", "system1_discard",
     "transient_ephemeral_filtered", "empty_payload", "sensitive_data_rejected", "sensitive_key_ambiguous",
@@ -42,7 +43,21 @@ def _items(data: dict[str, Any], key: str) -> list[Any]:
     return items if isinstance(items, list) else []
 
 
+def _project_recall(transport: Transport, args: dict[str, Any]) -> dict[str, Any]:
+    """Recall from one project's bank, where the daemon drops memories unrelated to the query."""
+    project = args["project"]
+    if not _PROJECT.fullmatch(project):
+        raise ToolError("Invalid project name")
+    payload = {"max_tokens": 299, "limit": 10, **{key: value for key, value in args.items() if key != "project"}}
+    status, data = transport.request("POST", f"/v1/default/banks/{project}/recall", payload=payload)
+    if not 200 <= status < 300 or not isinstance(data, dict):
+        raise ToolError("CoreNGN recall failed")
+    return {key: data[key] for key in ("results", "total", "code_context") if key in data}
+
+
 def _recall(transport: Transport, args: dict[str, Any]) -> dict[str, Any]:
+    if "project" in args:
+        return _project_recall(transport, args)
     status, data = transport.request("POST", "/recall", payload={"max_tokens": 299, "limit": 10, **args})
     if not 200 <= status < 300 or not isinstance(data, dict):
         raise ToolError("CoreNGN recall failed")
@@ -51,7 +66,9 @@ def _recall(transport: Transport, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _retain(transport: Transport, args: dict[str, Any]) -> dict[str, Any]:
-    payload = {key: value for key, value in args.items() if key != "text"}
+    payload = {key: value for key, value in args.items() if key not in ("text", "project")}
+    if "project" in args:
+        payload["repo_identifier"] = args["project"]
     payload["artifact"] = args["text"]
     if "key" in args:
         payload["value"] = args["text"]
@@ -166,10 +183,14 @@ def _spec(description: str, handler: Handler, required: tuple[str, ...] = (), **
 
 
 TOOL_SPECS = {
-    "corengn_recall": _spec("Recall relevant CoreNGN memories", _recall, ("query",), query=_text(4096),
+    "corengn_recall": _spec("Recall relevant CoreNGN memories. Pass project (the repository folder name) to get only "
+                            "memories that match the query; without it, pinned memories come first",
+                            _recall, ("query",), query=_text(4096), project=_text(128),
                             max_tokens=_integer(299), limit=_integer(20), include_code_context={"type": "boolean"},
                             repo_identifier=_text(), git_branch=_text()),
-    "corengn_retain": _spec("Store text or an explicit key/value fact", _retain, ("text",), text=_text(8192),
+    "corengn_retain": _spec("Store text or an explicit key/value fact. Pass project (the repository folder name), "
+                            "otherwise it is filed under the daemon's own repository",
+                            _retain, ("text",), text=_text(8192), project=_text(128),
                             key=_text(256), category=_text(128), pinned={"type": "boolean"}),
     "corengn_code_search": _spec("Search indexed code symbols", _search, ("query",), query=_text(4096),
                                  repo=_text(), limit=_integer(20), kind=_text(64)),

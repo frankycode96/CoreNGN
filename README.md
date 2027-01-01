@@ -342,8 +342,8 @@ The URL must be a literal IPv4 or IPv6 loopback HTTP origin. Put only the bearer
 
 | Tool | Behavior |
 | --- | --- |
-| `corengn_recall` | Recall by `query`, with a maximum budget of 299 tokens. |
-| `corengn_retain` | Store `text`; with a `key`, also sends `value=text` so the daemon stores a fact (`general` if no `category` is supplied). Sensitive-data filtering remains the daemon's responsibility. |
+| `corengn_recall` | Recall by `query`, with a maximum budget of 299 tokens. Pass `project` (the repository folder name) to get only memories that match the query; without it, pinned memories come first. |
+| `corengn_retain` | Store `text`; with a `key`, also sends `value=text` so the daemon stores a fact (`general` if no `category` is supplied). Pass `project` to file it under that repository instead of the daemon's own. Sensitive-data filtering remains the daemon's responsibility. |
 | `corengn_code_search` | Search by `query`; pass `repo` to target one scope. Otherwise searches at most four indexed scopes and returns at most 20 nodes. |
 | `corengn_code_impact` | Inspect an indexed `node`; accepts `repo` or infers it from a scoped node ID. |
 | `corengn_code_status` | List indexed repository status, capped at 20 repositories. |
