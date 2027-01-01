@@ -141,7 +141,7 @@ class RLMWorkspaceToolkit:
             for p in sorted(candidates)[:40]:
                 if any(part in _EXCLUDED_WALK_DIRS for part in p.relative_to(self.repo_root).parts):
                     continue
-                rel = str(p.relative_to(self.repo_root))
+                rel = p.relative_to(self.repo_root).as_posix()
                 target_files.append((rel, p))
 
         matches: list[RLMSearchMatch] = []
